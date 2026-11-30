@@ -791,43 +791,12 @@ class PassageReader:
         items += mark_items
         t2 = time.time()
         crops = [img.crop(tuple(int(v) for v in b)) for b in boxes]
-        from formula_marks import split_circle_tail
         latexes = []
         for i in range(0, len(crops), 4):  # 4개씩 (인식기 안의 묶음과 같음): 진행 상황을 알리려고 나눠 부름
             say(0.55 + 0.4 * i / len(crops), f"수식 읽는 중 ({i + 1}/{len(crops)})")
             latexes += self.mfr(crops[i:i + 4])
         for b, crop, latex in zip(boxes, crops, latexes):
-            latex, tail = split_tail(clean_latex(latex))
-            latex = _array_to_frac(latex, np.asarray(crop.convert("L")), cw)
-            if _hallucinated(latex, b[2] - b[0], cw) and list(b) not in forced:
-                # 수식 인식기가 지어낸 결과(같은 조각 반복, \newcommand·\put 같은 수식 밖 명령): 글자 인식으로 대신 읽음
-                t, sc = self._rec_one(img, b)
-                self.notes.append("지어낸 수식을 글자로 바꿈")
-                if t.strip() and sc > 0.6:
-                    items.append({"box": list(b), "kind": "text", "val": t.strip()})
-                continue
-            if b[2] - b[0] < 1.2 * cw and re.search(r"\\frac\s*\{\s*\}|\\frac\s*\{[^{}]*\}\s*\{\s*\}", latex):
-                continue  # 한 글자 폭 조각을 빈 분수로 읽음: 옆 한글 글자의 부스러기
-            if not tail:  # "…… ⊙": 점선 뒤 동그라미 기호는 원문자 (원문자 검출이 놓친 경우)
-                try:
-                    latex, tail = split_circle_tail(latex, np.asarray(crop.convert("L")), lh)
-                except Exception:  # noqa: BLE001
-                    pass
-            if not tail:  # 수식 끝의 " O" 는 '이/인' 인 경우가 많음: 끝부분을 글자 OCR 로 다시 읽어 봄
-                mo = _TAIL_O.match(latex)
-                if mo:
-                    t, sc = self._rec_one(img, [max(b[0], b[2] - 1.3 * cw), b[1], b[2], b[3]])
-                    if sc > 0.6 and t and HANGUL_RUN.fullmatch(t):
-                        latex, tail = mo.group(1), t
-            if tail and tail.strip() == "이":  # '이' 인지 '인' 인지 끝부분을 다시 읽어 봄
-                t, sc = self._rec_one(img, [max(b[0], b[2] - 1.3 * cw), b[1], b[2], b[3]])
-                if sc > 0.7 and t in ("인", "이고", "이며", "이다", "이면"):
-                    tail = t
-            segs = split_i(latex) if latex.strip() else []
-            if tail:
-                segs.append(("text", tail.strip() if not segs else tail))
-            for i, (k, v) in enumerate(segs):  # 수식 오른쪽 끝 바로 뒤에 글자로 둔다 (x 를 조금씩 밀어 순서 유지)
-                items.append({"box": [b[0] + 0.01 * i, b[1], b[2], b[3]], "kind": k, "val": v})
+            self._emit_math(img, b, crop, latex, cw, lh, forced, items)
         for comp in comps:
             b = comp["box"]
             try:
@@ -841,6 +810,12 @@ class PassageReader:
             if latex is None:  # 줄 수가 안 맞는 등: 예전처럼 통째로 읽음
                 latex = clean_latex(self.mfr([img.crop(tuple(int(v) for v in b))])[0])
             items.append({"box": b, "kind": "math", "val": latex})
+        say(0.96, "빠진 곳 다시 읽는 중")
+        try:
+            self._fix_unread(img, items, [f["box"] for f in fig_items] + [it["box"] for it in choice_items] + u_text + u_math,
+                             cw, lh, forced)
+        except Exception:  # noqa: BLE001  다시 읽기가 실패해도 결과는 그대로
+            pass
         self.timing = (t1 - t0, t2 - t1, time.time() - t2)
         say(0.97, "마무리하는 중")
         # 읽지 않은 곳: 수식·글·그림 어느 영역에도 안 든 잉크 (수식 상자가 짧아 빠진 부호, 놓친 글자 등)
@@ -878,6 +853,119 @@ class PassageReader:
             paras = [p if is_box(p) else unify_letters(p, *letters) for p in paras]
         return [p if is_box(p) else space_choices(_split_commas(p)) for p in paras]
 
+    def _emit_math(self, img, b, crop, latex, cw, lh, forced, items):
+        """수식 상자 하나의 인식 결과를 정리해 items 에 넣는다 (끝 글자 '이/인', 지어낸 수식 → 글자 등)"""
+        latex, tail = split_tail(clean_latex(latex))
+        latex = _array_to_frac(latex, np.asarray(crop.convert("L")), cw)
+        if _hallucinated(latex, b[2] - b[0], cw) and list(b) not in forced:
+            # 수식 인식기가 지어낸 결과(같은 조각 반복, \newcommand·\put 같은 수식 밖 명령): 글자 인식으로 대신 읽음
+            t, sc = self._rec_one(img, b)
+            self.notes.append("지어낸 수식을 글자로 바꿈")
+            if t.strip() and sc > 0.6:
+                items.append({"box": list(b), "kind": "text", "val": t.strip(), "src": tuple(b)})
+            return
+        if b[2] - b[0] < 1.2 * cw and re.search(r"\\frac\s*\{\s*\}|\\frac\s*\{[^{}]*\}\s*\{\s*\}", latex):
+            return  # 한 글자 폭 조각을 빈 분수로 읽음: 옆 한글 글자의 부스러기
+        if not tail:  # "…… ⊙": 점선 뒤 동그라미 기호는 원문자 (원문자 검출이 놓친 경우)
+            try:
+                from formula_marks import split_circle_tail
+                latex, tail = split_circle_tail(latex, np.asarray(crop.convert("L")), lh)
+            except Exception:  # noqa: BLE001
+                pass
+        if not tail:  # 수식 끝의 " O" 는 '이/인' 인 경우가 많음: 끝부분을 글자 OCR 로 다시 읽어 봄
+            mo = _TAIL_O.match(latex)
+            if mo:
+                t, sc = self._rec_one(img, [max(b[0], b[2] - 1.3 * cw), b[1], b[2], b[3]])
+                if sc > 0.6 and t and HANGUL_RUN.fullmatch(t):
+                    latex, tail = mo.group(1), t
+        if tail and tail.strip() == "이":  # '이' 인지 '인' 인지 끝부분을 다시 읽어 봄
+            t, sc = self._rec_one(img, [max(b[0], b[2] - 1.3 * cw), b[1], b[2], b[3]])
+            if sc > 0.7 and t in ("인", "이고", "이며", "이다", "이면"):
+                tail = t
+        segs = split_i(latex) if latex.strip() else []
+        if tail:
+            segs.append(("text", tail.strip() if not segs else tail))
+        for i, (k, v) in enumerate(segs):  # 수식 오른쪽 끝 바로 뒤에 글자로 둔다 (x 를 조금씩 밀어 순서 유지)
+            items.append({"box": [b[0] + 0.01 * i, b[1], b[2], b[3]], "kind": k, "val": v, "src": tuple(b)})
+
+    def _fix_unread(self, img, items, covered, cw, lh, forced):
+        """읽지 않은 곳(어느 영역에도 안 든 잉크)을 원인별로 다시 읽는다. 모양·위치만 본다.
+        1) 글자 줄 높이의 덩어리: 그 자리(옆의 빈 잉크까지)를 글자 인식 → 한글 1~3자면 글로 넣음 (줄 끝 '는', '이' 등)
+        2) 수식 상자 바로 옆(0.6글자 이내, 같은 줄): 수식 상자를 넓혀 다시 읽음 (앞 마이너스·등호, 뒤쪽 꼬리).
+           세로 막대 하나는 'ㅣ'(이) 일 수 있어 넓히지 않음
+        3) 글자보다 키 큰 덩어리가 혼자 있으면(놓친 분수 선지 등) 수식으로 읽음
+        넓혀 읽은 결과가 지어낸 수식이거나 원래보다 짧으면 그대로 둠. 결과: 고친 곳 수"""
+        gray = np.asarray(img.convert("L"))
+        blobs = unread_ink(gray, [it["box"] for it in items] + covered, lh)
+        fixed = 0
+        for b in blobs:
+            bw, bh = b[2] - b[0], b[3] - b[1]
+            cy = (b[1] + b[3]) / 2
+            if bh > 2.5 * lh or bw > 3 * cw:  # 글자·부호보다 큰 잉크(놓친 그림의 선 등)는 다시 읽지 않음 (⚠ 로만 알림)
+                continue
+            same_line = [it for it in items if min(it["box"][3], b[3]) - max(it["box"][1], b[1]) > 0.3 * min(bh, it["box"][3] - it["box"][1])]
+            # 1) 글자: 좌우로 다른 영역에 닿을 때까지(최대 1.2글자 / 0.5글자) 넓힌 자리
+            if bh <= 1.3 * lh:
+                x0 = max([b[0] - 1.2 * cw] + [it["box"][2] + 1 for it in same_line if it["box"][2] <= b[0] + 1])
+                x1 = min([b[2] + 0.5 * cw] + [it["box"][0] - 1 for it in same_line if it["box"][0] >= b[2] - 1])
+                r = [x0, min(b[1], cy - 0.6 * lh), x1, max(b[3], cy + 0.6 * lh)]
+                r = [r[0], max(0, r[1]), r[2], min(img.height, r[3])]
+                rt = _ink_box(gray, r)  # 넓힌 자리도 잉크에 딱 맞게 (여백이 크면 한 글자를 잘 못 읽음)
+                for q in [[b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1]] + ([rt] if rt and r[2] - r[0] > 0.3 * cw else []):
+                    t, sc = self._rec_one(img, q)
+                    t = t.strip()
+                    _dbg("text", [round(v) for v in b], [round(v) for v in q], t, sc)
+                    if sc >= 0.7 and t and HANGUL_RUN.fullmatch(t) and len(t) <= 3:
+                        break
+                    if sc >= 0.7 and t and t in CHOICE_MARKS:  # 선지 번호 동그라미: 다시 읽을 것 없음
+                        break
+                else:
+                    t = None
+                if t and t in CHOICE_MARKS:
+                    continue
+                if t:
+                    items[:] = [it for it in items if not (it["kind"] == "text" and _center_in(it["box"], [q]))]
+                    items.append({"box": list(q), "kind": "text", "val": t})
+                    fixed += 1
+                    continue
+            # 2) 바로 옆 수식 상자 넓히기
+            near = None
+            for it in same_line:
+                if it["kind"] != "math" or "src" not in it:
+                    continue
+                m = it["src"]
+                if not (m[1] - 0.3 * lh <= cy <= m[3] + 0.3 * lh):
+                    continue
+                left_gap, right_gap = m[0] - b[2], b[0] - m[2]
+                if bw < 0.25 * cw and bh > 0.6 * lh:  # 세로 막대 하나: 'ㅣ'(이) 일 수 있어 넓히지 않음
+                    break
+                if -2 <= left_gap <= 0.6 * cw or -bw <= right_gap <= 0.6 * cw:
+                    near = m
+                    break
+            if near is not None and list(near) not in forced:
+                nb = [min(near[0], b[0] - 2), min(near[1], b[1] - 2), max(near[2], b[2] + 2), max(near[3], b[3] + 2)]
+                crop = img.crop(tuple(int(v) for v in nb))
+                latex = self.mfr([crop])[0]
+                old = " ".join(it["val"] for it in items if it.get("src") == near and it["kind"] == "math")
+                _dbg("math", [round(v) for v in b], old, "->", latex)
+                ntok = lambda v: len([t for t in re.findall(r"\\[A-Za-z]+|\\.|[^\s{}\\]", v)  # noqa: E731
+                                      if t not in ("\\,", "\\;", "\\!", "\\ ", "\\:", "\\quad", "\\qquad", "~")])
+                if not _hallucinated(clean_latex(latex), nb[2] - nb[0], cw) and ntok(clean_latex(latex)) > ntok(old) \
+                        and "textcircled" not in latex:
+                    items[:] = [it for it in items if it.get("src") != near and not (it["kind"] == "text" and _center_in(it["box"], [nb]))]
+                    self._emit_math(img, nb, crop, latex, cw, lh, forced, items)
+                    fixed += 1
+                continue
+            # 3) 혼자 있는 키 큰 덩어리 (놓친 분수)
+            if near is None and bh >= 1.3 * lh and bw >= 0.4 * cw:
+                nb = [b[0] - 2, b[1] - 2, b[2] + 2, b[3] + 2]
+                crop = img.crop(tuple(int(v) for v in nb))
+                latex = clean_latex(self.mfr([crop])[0])
+                if latex.strip() and not _hallucinated(latex, nb[2] - nb[0], cw):
+                    self._emit_math(img, nb, crop, latex, cw, lh, forced, items)
+                    fixed += 1
+        return fixed
+
     def _box_marks(self, items, fig_items, lh):
         """조건 상자: 글·수식이 들어 있고, 글 폭의 대부분을 차지하고, 그림과 겹치지 않는 네모 테두리.
         결과: 상자 시작·끝 표시 줄 [(y, [("box", "begin")]), (y, [("box", "end")])]"""
@@ -897,6 +985,12 @@ class PassageReader:
 
 
 _MISSED_ROOT = re.compile(r"√|\dV\d")
+
+
+def _dbg(*a):
+    import os
+    if os.environ.get("FIXDBG"):
+        print("[fix]", *a)
 
 
 def unread_ink(gray, covered, lh, th=160, pad=2):
