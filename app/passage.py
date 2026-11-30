@@ -870,7 +870,9 @@ class PassageReader:
         paras = [_attach_scripts([(k, _fix_words(v) if k == "text" else v) for k, v in p]) for p in paras]
         if self.spacer is not None:
             from spacing import respace_paragraph
-            paras = [respace_paragraph(self.spacer, p, after_math=i > 0 and bool(paras[i - 1]) and paras[i - 1][-1][0] == "math")
+            # 문맥은 바로 앞 '내용' 문단 (조건 상자 시작·끝 표시는 건너뜀)
+            prev = [next((q for q in reversed(paras[:i]) if not is_box(q)), None) for i in range(len(paras))]
+            paras = [p if is_box(p) else respace_paragraph(self.spacer, p, after_math=bool(prev[i]) and prev[i][-1][0] == "math")
                      for i, p in enumerate(paras)]
         if letters is not None:
             paras = [p if is_box(p) else unify_letters(p, *letters) for p in paras]
