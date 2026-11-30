@@ -920,7 +920,9 @@ class PassageReader:
                            if b[1] <= (sp[2] + sp[3]) / 2 <= b[3] and (
                                b[0] <= (sp[0] + sp[1]) / 2 <= b[2]
                                or (min(b[2], sp[1]) - max(b[0], sp[0]) >= 0.5 * cw
-                                   and ((sp[5] and sp[1] > b[2]) or (sp[4] and sp[0] < b[0])))))
+                                   and ((sp[5] and sp[1] > b[2]) or (sp[4] and sp[0] < b[0])
+                                        # 낱말 가운데 한글: 끝 문장부호까지 넣어 짐작하면 가운데가 밀림 ('σ>0이다.Z가')
+                                        or not (sp[4] or sp[5])))))
             if spans:
                 runs = _ink_runs(gray0, b)
                 fitted = []
@@ -929,7 +931,7 @@ class PassageReader:
                     # 가운데가 박스 밖인 한글 자리는 잘라 읽어 한글임이 확인됐고 박스를 반 넘게 덮지 않을 때만
                     # (분수 ½ 를 '늘' 로 읽은 '늘일', 'b에대하여' 의 b 까지 덮는 짐작은 버림)
                     if not b[0] <= (sp[0] + sp[1]) / 2 <= b[2] and (
-                            not ok or min(b[2], f[1]) - max(b[0], f[0]) > 0.5 * (b[2] - b[0])):
+                            (not ok and (sp[4] or sp[5])) or min(b[2], f[1]) - max(b[0], f[0]) > 0.5 * (b[2] - b[0])):
                         continue
                     fitted.append(f)
                 spans = sorted(fitted)
