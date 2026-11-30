@@ -11,6 +11,7 @@ let cur = null;       // 지금 보는 문제 (problem 결과)
 let cand = null;      // 다시 읽은 후보
 let busy = false;
 let rr = null;        // 다시 읽는 중: { k, t0, f, text, what, timer }
+let showRegions = (() => { try { return localStorage.getItem('showRegions') === '1'; } catch { return false; } })(); // AI 영역 보기
 
 function bar(el, frac) { el.hidden = false; el.firstElementChild.style.width = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`; }
 function mb(n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + 'KB' : (n / 1048576).toFixed(0) + 'MB'; }
@@ -311,27 +312,58 @@ function reasonNode(flags, showNone) {
   return p;
 }
 
-// 원본 문제 그림 + 읽지 않은 곳(빨간 상자)
+// 원본 문제 그림 + 읽지 않은 곳(빨간 상자). AI 영역 보기를 켜면 수식·글·그림 영역도 겹쳐 보임
+const REG_CLASS = { math: 'reg-math', words: 'reg-text', text: 'reg-text', image: 'reg-image' };
 function cropNode(png, regions) {
   const box = document.createElement('div');
   box.className = 'cropbox';
   const img = new Image();
   img.className = 'crop'; img.alt = '원본 문제 그림';
   img.onload = () => {
-    for (const r of regions || []) {
-      if (r.kind !== 'unread') continue;
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const put = (r, cls, pad, title) => {
       const d = document.createElement('div');
-      d.className = 'unread';
-      d.title = '읽지 않은 곳';
-      const [x0, y0, x1, y1] = r.box, W = img.naturalWidth, H = img.naturalHeight;
-      Object.assign(d.style, { left: `calc(${(x0 / W) * 100}% - 3px)`, top: `calc(${(y0 / H) * 100}% - 3px)`,
-        width: `calc(${((x1 - x0) / W) * 100}% + 6px)`, height: `calc(${((y1 - y0) / H) * 100}% + 6px)` });
+      d.className = cls;
+      if (title) d.title = title;
+      const [x0, y0, x1, y1] = r.box;
+      Object.assign(d.style, { left: `calc(${(x0 / W) * 100}% - ${pad}px)`, top: `calc(${(y0 / H) * 100}% - ${pad}px)`,
+        width: `calc(${((x1 - x0) / W) * 100}% + ${2 * pad}px)`, height: `calc(${((y1 - y0) / H) * 100}% + ${2 * pad}px)` });
       box.appendChild(d);
+    };
+    if (showRegions) {
+      const order = { words: 0, text: 0, image: 1, math: 2 };
+      for (const r of (regions || []).filter((r) => r.kind in order).sort((a, b) => order[a.kind] - order[b.kind])) {
+        put(r, 'reg ' + REG_CLASS[r.kind], 0, '');
+      }
     }
+    for (const r of regions || []) if (r.kind === 'unread') put(r, 'unread', 3, '읽지 않은 곳');
   };
   img.src = 'data:image/png;base64,' + png;
   box.appendChild(img);
   return box;
+}
+
+// 원본 제목 줄: [AI 영역 보기] 켜기/끄기 + 색 설명
+function regionToggle() {
+  const wrap = document.createElement('span');
+  wrap.className = 'regtoggle';
+  const lab = document.createElement('label');
+  const cb = document.createElement('input');
+  cb.type = 'checkbox'; cb.checked = showRegions;
+  cb.onchange = () => {
+    showRegions = cb.checked;
+    try { localStorage.setItem('showRegions', showRegions ? '1' : '0'); } catch { /* 저장 못 해도 이번엔 적용 */ }
+    renderMain();
+  };
+  lab.append(cb, ' AI 영역 보기');
+  wrap.appendChild(lab);
+  if (showRegions) {
+    const lg = document.createElement('span');
+    lg.className = 'legend';
+    lg.innerHTML = '<i class="reg-math"></i>수식 <i class="reg-text"></i>글 <i class="reg-image"></i>그림 <i class="unread-key"></i>읽지 않은 곳';
+    wrap.appendChild(lg);
+  }
+  return wrap;
 }
 
 // 다시 읽는 중 표시
@@ -360,6 +392,7 @@ function renderMain() {
   const a = document.createElement('div');
   a.className = 'pane';
   a.innerHTML = `<h3>원본 · ${cur.label}</h3>`;
+  a.querySelector('h3').appendChild(regionToggle());
   if (cur.crop) a.appendChild(cropNode(cur.crop, cur.regions));
   const b = document.createElement('div');
   b.className = 'pane';
@@ -372,7 +405,6 @@ function renderMain() {
   const tools = document.createElement('div');
   tools.className = 'tools';
   const mk = (t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; x.disabled = busy; tools.appendChild(x); return x; };
-  mk('해상도 2배로 다시 읽기', () => reread({ scale: 2 }, '해상도 2배로 다시 읽은 결과'));
   mk('문제 영역 다시 잡기…', pickBox);
   mk('수식·글·그림 영역 나누기…', editRegions);
   m.appendChild(tools);
@@ -399,7 +431,7 @@ async function reread(opts, what) {
   if (!cur || busy) return;
   busy = true;
   const k = cur.k;
-  rr = { k, t0: performance.now(), f: 0, text: '준비하는 중', what: opts.scale > 1 ? '해상도 2배' : opts.box ? '새 문제 영역' : opts.regions ? '정한 영역대로' : '' };
+  rr = { k, t0: performance.now(), f: 0, text: '준비하는 중', what: opts.box ? '새 문제 영역' : opts.regions ? '정한 영역대로' : '' };
   eng.onProgress = (p) => { if (rr && p.what === 'reread') { rr.f = p.total ? p.done / p.total : 0; rr.text = p.text; updateRR(); } };
   rr.timer = setInterval(() => updateRR(), 250);
   if (cand) { eng.call('drop', { k: cand.k }); cand = null; }
@@ -538,7 +570,7 @@ function iou(a, b) {
 
 function editRegions() {
   if (!cur || busy) return;
-  const ai = (cur.regions || []).map((r) => ({ ...r }));
+  const ai = (cur.regions || []).filter((r) => r.kind !== 'words').map((r) => ({ ...r })); // 글 낱말 자리는 보기용
   openDialog({
     title: `수식·글·그림 영역 나누기 — ${cur.label}`,
     help: '종류를 고르고 드래그하면 새 영역. 점선(자동으로 나눈 영역)을 누르면 그 자리를 고른 종류로 정함. [지우기]를 고르고 실선을 누르면 지움. 정하지 않은 곳은 자동으로 읽습니다.',

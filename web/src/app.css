@@ -67,6 +67,16 @@ pre { white-space: pre-wrap; margin: 0 0 12px; font: inherit; }
 .pane img.crop { max-width: 100%; height: auto; display: block; background: #fff; }
 .cropbox { position: relative; display: inline-block; max-width: 100%; }
 .cropbox .unread { position: absolute; border: 2px solid var(--warn); border-radius: 3px; pointer-events: none; }
+.cropbox .reg { position: absolute; border: 1px solid; pointer-events: none; }
+.cropbox .reg.reg-math { border: 2px solid var(--math); background: color-mix(in srgb, var(--math) 8%, transparent); }
+.cropbox .reg.reg-text { border-color: var(--text); }
+.cropbox .reg.reg-image { border: 2px solid var(--image); }
+.regtoggle { font-weight: 400; font-size: 13px; margin-left: 12px; display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; }
+.regtoggle label { cursor: pointer; display: inline-flex; gap: 4px; align-items: center; }
+.regtoggle .legend { color: var(--muted); display: inline-flex; gap: 4px; align-items: center; flex-wrap: wrap; }
+.regtoggle .legend i { display: inline-block; width: 10px; height: 10px; border: 2px solid; margin-left: 6px; }
+.regtoggle .legend i.reg-math { border-color: var(--math); } .regtoggle .legend i.reg-text { border-color: var(--text); border-width: 1px; }
+.regtoggle .legend i.reg-image { border-color: var(--image); } .regtoggle .legend i.unread-key { border-color: var(--warn); }
 .rr { border-color: var(--accent); background: var(--sel); margin: 4px 0 10px; }
 .rr-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .rr .bar { margin: 8px 0 2px; }

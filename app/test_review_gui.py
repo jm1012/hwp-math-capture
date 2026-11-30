@@ -1,7 +1,8 @@
 """문제 확인 창 화면 시험 (Windows, 사람 손 없이). 변환할 때 만든 작업 폴더가 있어야 함.
 python test_review_gui.py <작업 폴더> [화면 저장 폴더]
   1) 창을 열고 첫 문제(확인할 문제가 있으면 그것)를 고름        → 1_select.png
-  2) 해상도 2배로 다시 읽기 → 다시 읽는 중 표시 → 새 결과        → 1b_rereading.png, 2_hires.png
+  1a) AI 영역 보기를 켜서 원본 위에 수식·글·그림 영역이 보이는지  → 1a_regions.png
+  2) 다시 읽기 → 다시 읽는 중 표시 → 새 결과                    → 1b_rereading.png, 2_reread.png
   3) 영역 다시 잡기 창(원래 자리) → 위쪽 절반만 잡아 다시 읽기  → 3_picker.png, 4_box.png
   4) 새 결과를 한글로 복사 → 클립보드에 한글 형식이 들어갔는지
   5) 이 결과로 바꾸기 → 한글 파일을 임시 이름으로 다시 저장        → 5_accept.png
@@ -79,7 +80,13 @@ def step1():
     print("골랐음:", dlg.work.label(dlg.k), dlg.work.flags[dlg.k])
     print("결과:", dlg.cur.get("1.0", "end")[:200].replace("\n", " / "))
     shot("1_select.png")
-    dlg._reread(scale=2.0)
+    dlg.show_regs.set(True)
+    dlg._toggle_regions()
+    root.update()
+    print("AI 영역 보기:", "PASS" if len(dlg.canvas.find_all()) > 1 + sum(
+        r["kind"] == "unread" for r in dlg.work.regions[dlg.k]) else "FAIL")
+    shot("1a_regions.png")
+    dlg._reread()
     seen = []
 
     def watch():  # 다시 읽는 동안 진행 표시가 보이는지 (막대·하는 일·초)
@@ -97,8 +104,8 @@ def step1():
 
 
 def step2():
-    print("2배:", dlg.cand_text.get("1.0", "end")[:200].replace("\n", " / "), dlg.cand[1])
-    shot("2_hires.png")
+    print("다시 읽기:", dlg.cand_text.get("1.0", "end")[:200].replace("\n", " / "), dlg.cand[1])
+    shot("2_reread.png")
     dlg._drop()
     p = dlg.work.probs[dlg.k]
     picker = BoxPicker(dlg.win, dlg.work, dlg.k, lambda box: dlg._reread(box=box, what="새 영역으로 다시 읽은 결과"))

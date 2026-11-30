@@ -812,7 +812,8 @@ class PassageReader:
         regions: 사용자가 정한 영역 [{"box": [x0, y0, x1, y1] (img 픽셀), "kind": "math"|"text"|"image"}].
           image 는 그대로 그림으로, math 는 수식 인식기로만, text 는 글자 인식으로만 읽고 나머지는 자동.
         읽은 뒤 self.last_regions 에 자동으로 나눈 수식·그림 영역(img 픽셀)을 남긴다 (확인 창에 보여 줌).
-          아무 영역에도 안 든 잉크(읽지 않은 곳)는 kind "unread" 로 함께 남긴다.
+          아무 영역에도 안 든 잉크(읽지 않은 곳)는 kind "unread", 글로 읽은 낱말 자리는 kind "words" 로 함께 남긴다
+          (확인 창의 'AI 영역 보기'용. 영역 나누기 창에서는 쓰지 않음).
         progress(비율 0~1, 글): 진행 상황 알림 (확인 창의 '다시 읽는 중' 표시용, 없으면 안 알림)."""
         say = progress or (lambda f, t: None)
         say(0.02, "글자 위치 찾는 중")
@@ -1044,7 +1045,8 @@ class PassageReader:
         self.last_regions = [{"box": [float(v) / s for v in it["box"]], "kind": "math"} for it in items if it["kind"] == "math"] + \
             [{"box": [float(v) / s for v in f["box"]], "kind": "image"} for f in fig_items] + \
             [{"box": [float(v) / s for v in r["box"]], "kind": "text"} for r in ureg if r["kind"] == "text"] + \
-            [{"box": [float(v) / s for v in b], "kind": "unread"} for b in unread]
+            [{"box": [float(v) / s for v in b], "kind": "unread"} for b in unread] + \
+            [{"box": [float(v) / s for v in it["box"]], "kind": "words"} for it in items if it["kind"] == "text"]
 
         lines = [(cy, unify_choices(single_letters(o_after_math(zero_to_o(fix_choices(segs))))))
                  for cy, segs in merge_lines(items, with_y=True)]
