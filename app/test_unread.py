@@ -48,3 +48,42 @@ def test_choices_mixed():
     assert not _choices_mixed(ok)
     words = [("text", "① 참 ② 거짓 ③ "), ("math", "x"), ("text", " ④ "), ("math", "y")]
     assert not _choices_mixed(words)
+
+
+def _reader(rec_text="", mfr_out=""):
+    """모델 없이 _fix_unread 만 시험: 글자 인식·수식 인식을 정해진 답으로"""
+    from passage import PassageReader
+    r = PassageReader.__new__(PassageReader)
+    r.notes = []
+    r._rec_one = lambda img, box: (rec_text, 0.99)
+    r.mfr = lambda crops: [mfr_out for _ in crops]
+    return r
+
+
+def test_fix_unread_reads_missed_hangul():
+    im, d = canvas()
+    d.text((100, 90), "f(x)", fill=0)              # 수식 (상자 안)
+    d.line([150, 95, 150, 115], fill=0, width=3)   # 수식 뒤 아무도 안 읽은 글자 (ㄴ 모양)
+    d.line([150, 115, 166, 115], fill=0, width=3)
+    items = [{"box": [95, 85, 140, 118], "kind": "math", "val": "f(x)", "src": (95, 85, 140, 118)}]
+    n = _reader("는")._fix_unread(im.convert("RGB"), items, [], 20, LH, [])
+    assert n == 1 and any(it["kind"] == "text" and it["val"] == "는" for it in items)
+
+
+def test_fix_unread_widens_formula_for_leading_minus():
+    im, d = canvas()
+    d.rectangle([100, 100, 115, 102], fill=0)       # 상자 밖 마이너스
+    d.text((125, 90), "1/4", fill=0)
+    items = [{"box": [120, 85, 170, 115], "kind": "math", "val": "\\frac{1}{4}", "src": (120, 85, 170, 115)}]
+    n = _reader("-", "- \\frac{1}{4}")._fix_unread(im.convert("RGB"), items, [], 20, LH, [])
+    assert n == 1 and [it["val"] for it in items if it["kind"] == "math"] == ["- \\frac{1}{4}"]
+    assert items[0]["box"][0] < 100
+
+
+def test_fix_unread_keeps_formula_when_reread_is_not_longer():
+    im, d = canvas()
+    d.rectangle([100, 100, 115, 102], fill=0)
+    d.text((125, 90), "1/4", fill=0)
+    items = [{"box": [120, 85, 170, 115], "kind": "math", "val": "\\frac{1}{4}", "src": (120, 85, 170, 115)}]
+    n = _reader("-", "\\ \\frac{1}{4}")._fix_unread(im.convert("RGB"), items, [], 20, LH, [])
+    assert n == 0 and items[0]["val"] == "\\frac{1}{4}"
