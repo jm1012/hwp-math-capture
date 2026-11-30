@@ -214,6 +214,7 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
                 p.add_run("", char_pr_id_ref=st["body_cp"])
                 _box_format(d, p, body_pt, "edge")
                 st["box"] = segs[0][1] == "begin"
+                st["after_box"] = not st["box"]
                 n["box"] += segs[0][1] == "begin"
                 continue
             rows = [segs]
@@ -228,6 +229,8 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
                         p.column_break = True
                     if it.get("space_pt"):
                         p.spacing_before_pt = round(float(it["space_pt"]), 1)
+                if st.pop("after_box", False) and not st.get("box") and not (pi == 0 and ri == 0 and it.get("space_pt")):
+                    p.spacing_before_pt = round(0.5 * body_pt, 1)  # 상자 아랫줄이 다음 글에 붙지 않게
                 if tabs:
                     d.styles.apply_paragraph_format(paragraph=p, tab_stops=[{"pos_mm": t / MM, "type": "LEFT"} for t in tabs])
                 elif row and (all(k == "pic" for k, _ in row) or (len(row) == 1 and row[0][0] == "eq")):
@@ -242,6 +245,7 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
             p.add_run("", char_pr_id_ref=st["body_cp"])
             _box_format(d, p, body_pt, "edge")
             st["box"] = False
+            st["after_box"] = True
     buf = io.BytesIO()
     d.save(buf)
     with open(path, "wb") as f:

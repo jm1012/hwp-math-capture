@@ -9,6 +9,7 @@ import base64
 import copy
 import itertools
 import json
+import re
 import time
 
 
@@ -95,6 +96,34 @@ def figure_for_hwp(fig, body_pt: float = 10.0):
     return buf.getvalue(), round(w), round(h), pw, ph
 
 
+_LABEL = re.compile(r"^\s*(\([가-하]\)|[ㄱ-ㅎ]\s*\.|[•·])")
+_BOGI = re.compile(r"^\s*[<〈＜]\s*보\s*기\s*[>〉＞]\s*$")
+
+
+def _box_shapes(d, base_pp):
+    """조건 상자용 테두리(bf)와 문단 모양(pp) 추가. 한글 2020 이 문단 테두리를 복사할 때 쓰는 값과 같음 (J PC 2026-11-30):
+    bf 네 면 lt/rt/tt/bbt=1(실선), 굵기 1(0.12mm). pp 의 여백·들여쓰기는 HWPUNIT×2 (ml 2000 = 10pt), bc=이어 그리기.
+    결과: {"edge"(위·아래 빈 문단), "body", "label"((가)·ㄱ. 내어쓰기), "center"(〈보기〉, 따로 쓴 식): pp 열쇠}"""
+    bf0 = next(iter(d["bf"].values()))
+    bf_key = _new_id()
+    bf = dict(copy.deepcopy(bf0), id=len(d["bf"]) + 1, fi={})
+    for side in ("l", "r", "t", "bb"):
+        bf[side + "t"], bf[side + "w"], bf[side + "c"] = 1, 1, 0
+    d["bf"][bf_key] = bf
+    base = d["pp"][base_pp]
+    out = {}
+    for kind, extra in (("edge", {"lv": 75}), ("body", {"mp": 200, "mn": 200}), ("label", {"mi": -4000, "mp": 200, "mn": 200}),
+                        ("center", {"ah": 3, "mp": 200, "mn": 200})):
+        key = _new_id()
+        d["pp"][key] = dict(copy.deepcopy(base), id=len(d["pp"]), ml=2000, mr=2000, bf=bf_key, bc=True, bl=0, br=0, bt=0, bb=0,
+                            **extra)
+        out[kind] = key
+    key = _new_id()  # 상자 바로 뒤 문단: 위 여백 5pt (상자 아랫줄이 다음 글에 붙지 않게)
+    d["pp"][key] = dict(copy.deepcopy(base), id=len(d["pp"]), mp=1000)
+    out["after"] = key
+    return out
+
+
 def build_passage_json(paras) -> str:
     """paras: [[("text", "함수 "), ("eq", "f(x)=x^2"), ("pic", (PNG, 가로, 세로, 픽셀 가로, 세로)), ...], ...]
     (eq 는 한글 수식 스크립트, pic 크기는 HWPUNIT).
@@ -106,8 +135,24 @@ def build_passage_json(paras) -> str:
     secd, cold, eq_ref = head["ru"][0]["ch"][:3]
     eq_tpl = d["cs"].pop(eq_ref["co"])
     cp = head["ru"][0]["cp"]
-    # 조건 상자 시작·끝 표시 문단은 뺌 (붙여넣기는 아직 상자를 그리지 않음: 상자 안 글만 들어감)
-    paras = [p for p in paras if p and not (len(p) == 1 and p[0][0] == "box")] or [[("text", "")]]
+    # 조건 상자: [("box", "begin")] … [("box", "end")] 사이 문단에 네 면 문단 테두리(이어 그리기)
+    paras = [p for p in paras if p] or [[("text", "")]]
+    box_of, inside, out = [], None, []
+    for p in paras:
+        if len(p) == 1 and p[0][0] == "box":
+            if p[0][1] == "begin" and inside is None:
+                inside = "edge"
+                out.append([("text", "")]); box_of.append("edge")
+                inside = "body"
+            elif p[0][1] == "end" and inside is not None:
+                out.append([("text", "")]); box_of.append("edge")
+                inside = None
+            continue
+        out.append(p); box_of.append(inside)
+    if inside is not None:
+        out.append([("text", "")]); box_of.append("edge")
+    paras = out
+    box_pp = _box_shapes(d, head["pp"]) if any(box_of) else {}
     pids = [head_id] + [_new_id() for _ in paras[1:]]
     center_pp = None
     for i, segs in enumerate(paras):
@@ -143,6 +188,14 @@ def build_passage_json(paras) -> str:
                 base = d["pp"][head["pp"]]
                 d["pp"][center_pp] = dict(copy.deepcopy(base), id=len(d["pp"]), ah=3)  # ah: 문단 정렬 (3 = 가운데)
             p["pp"] = center_pp
+        if box_of[i]:
+            text = "".join(v for k, v in segs if k == "text")
+            kind = "edge" if box_of[i] == "edge" else "center" if _BOGI.match(text) or (
+                segs and all(k == "pic" for k, _ in segs)) or (len(segs) == 1 and segs[0][0] == "eq") \
+                else "label" if _LABEL.match(text) else "body"
+            p["pp"] = box_pp[kind]
+        elif i > 0 and box_of[i - 1] == "edge" and p["pp"] == head["pp"]:
+            p["pp"] = box_pp["after"]
         p["np"] = pids[i + 1] if i + 1 < len(pids) else ""
         if i > 0:
             # 첫 문단의 bf=3 은 구역/단 나누기 표시. 그대로 복사하면 문단마다 새 쪽이 시작됨

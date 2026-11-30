@@ -68,7 +68,7 @@ def test_write_hwpx():
     with tempfile.TemporaryDirectory() as t:
         p = os.path.join(t, "a.hwpx")
         n = write_hwpx(p, items, page_w_pt=842, page_h_pt=1191, cols=2, body_pt=10.5)
-        assert n == {"paragraphs": 3, "equations": 2, "pictures": 1}
+        assert n == {"paragraphs": 3, "equations": 2, "pictures": 1, "boxes": 0}
         z = zipfile.ZipFile(p)
         s = z.read("Contents/section0.xml").decode("utf-8")
         assert 'colCount="2"' in s and 'columnBreak="1"' in s

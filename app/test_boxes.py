@@ -72,3 +72,18 @@ def test_preview_text():
     from pdf_work import preview_text
     t = preview_text([[("box", "begin")], [("text", "(가) 조건")], [("box", "end")]], 7).splitlines()
     assert t[0].startswith("┌") and t[1] == "7. (가) 조건" and t[2].startswith("└")
+
+
+def test_clipboard_paragraph_border():
+    import json
+    from hwp_clipboard import build_passage_json
+    d = json.loads(build_passage_json([[("text", "조건")], [("box", "begin")], [("text", "(가) "), ("eq", "a=1")],
+                                       [("text", "<보기>")], [("box", "end")], [("text", "일 때")]]))
+    box_bf = [k for k, b in d["bf"].items() if b["lt"] == 1 and b["bbt"] == 1]
+    assert len(box_bf) == 1
+    order, k = [], d["ro"]["hp"]
+    while k:
+        order.append(d["pp"][d["ro"][k]["pp"]]); k = d["ro"][k]["np"]
+    assert len(order) == 6  # 조건, 빈 문단, (가), <보기>, 빈 문단, 일 때
+    assert [p["bf"] == box_bf[0] and p["bc"] for p in order] == [False, True, True, True, True, False]
+    assert order[1]["lv"] == 75 and order[2]["mi"] == -4000 and order[3]["ah"] == 3 and order[5]["mp"] == 1000
