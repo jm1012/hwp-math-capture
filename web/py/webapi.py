@@ -141,8 +141,12 @@ def _view(paras, num):
     out = []
     for i, para in enumerate(paras):
         row = []
-        if i == 0 and num is not None:
+        if len(para) == 1 and para[0][0] == "box":  # 조건 상자 시작·끝: ["box", "begin"|"end"]
+            out.append([["box", para[0][1]]])
+            continue
+        if num is not None:
             row.append(["text", f"{num}. "])
+            num = None
         for k, v in para:
             if k == "text":
                 row.append(["text", v])
@@ -241,7 +245,7 @@ def read_image(png_path: str) -> str:
             return latex_to_hwp(v)
         except Exception as e:  # noqa: BLE001
             return f"[변환 실패 {e}]"
-    hwp = [[(k, v if k == "text" else ("[img]" if k == "image" else hw(v))) for k, v in p] for p in paras]
+    hwp = [[(k, v if k in ("text", "box") else ("[img]" if k == "image" else hw(v))) for k, v in p] for p in paras]
     return json.dumps({"hwp": hwp, "md": to_markdown(paras), "sec": round(time.time() - t0, 2)},
                       ensure_ascii=False, default=lambda o: "[img]")
 

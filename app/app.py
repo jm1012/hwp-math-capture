@@ -407,8 +407,8 @@ class App:
             for para in paras:
                 segs = []
                 for k, v in para:
-                    if k == "text":
-                        segs.append(("text", v))
+                    if k in ("text", "box"):  # box: 조건 상자 표시 (붙여넣기에서는 빠짐)
+                        segs.append((k, v))
                         continue
                     if k == "image":
                         segs.append(("pic", figure_for_hwp(v)))
@@ -426,7 +426,7 @@ class App:
             n_pic = sum(k == "image" for p in paras for k, _ in p)
             preview = md if len(md) <= 220 else md[:220] + "…"
             pics = f", 그림 {n_pic}개" if n_pic else ""
-            self.events.put(("result", "ok", f"문단 {len(paras)}개, 수식 {n_eq}개{pics}\n{preview}", time.time() - t0))
+            self.events.put(("result", "ok", f"문단 {sum(1 for p in paras if p[0][0] != 'box')}개, 수식 {n_eq}개{pics}\n{preview}", time.time() - t0))
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             self.events.put(("result", "err", str(e), 0))

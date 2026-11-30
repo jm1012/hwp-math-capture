@@ -5,6 +5,7 @@ J PC 한글 2020(11.0.0.1623)에서 확인 (2026-11-23): 2단·구분선, 단 �
 
 문서 구조 (convert 가 만듦):
   items = [{"paras": [[("text", "글자"), ("eq", 한글 수식 스크립트), ("pic", (PNG, 가로, 세로 HWPUNIT, 픽셀 가로, 세로))], …],
+             조건 상자는 [("box", "begin")] … [("box", "end")] 문단 사이 (네 면 문단 테두리로 그림)
             "col_break": 이 문제 앞에서 단 나누기, "space_pt": 앞 여백(pt)}, …]
 """
 from __future__ import annotations
@@ -113,6 +114,27 @@ def _add_notice(d, anchor, it, body_pt):
     t.set_cell_text(0, 0, "\n".join(it["lines"]))
 
 
+_LABEL = __import__("re").compile(r"^\s*(\([가-하]\)|[ㄱ-ㅎ]\s*\.|[•·])")
+_BOGI = __import__("re").compile(r"^\s*[<〈＜]\s*보\s*기\s*[>〉＞]\s*$")
+
+
+def _box_format(d, p, body_pt, kind="body", text=""):
+    """조건 상자: 원본 한글 시험지처럼 네 면 문단 테두리를 이어 그림 (connect: 같은 테두리의 이어진 문단은 상자 하나).
+    kind: edge(상자 위·아래 빈 문단, 줄 간격 작게) / body(상자 안 문단: (가)·ㄱ. 으로 시작하면 내어쓰기)"""
+    side = 1000 / MM  # 왼쪽·오른쪽 여백 10pt (원본과 같음)
+    fmt = {"indent_left_mm": side, "indent_right_mm": side,
+           "border": {"color": "#000000", "width_mm": 0.12, "connect": True}}
+    if kind == "edge":
+        fmt.update(line_spacing=75, spacing_before_pt=0, spacing_after_pt=0)
+    elif _BOGI.match(text):
+        fmt.update(alignment="CENTER")
+    elif _LABEL.match(text):
+        fmt.update(first_line_indent_mm=-2 * body_pt * PT / MM, spacing_before_pt=1, spacing_after_pt=1)
+    else:
+        fmt.update(spacing_before_pt=1, spacing_after_pt=1)
+    d.styles.apply_paragraph_format(paragraph=p, **fmt)
+
+
 def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_pt=(42, 42, 42, 42),
                cols: int = 2, col_gap_pt: float = 24, col_line: bool = True, body_pt: float = 10.0,
                eq_font: str = "HYhwpEQ") -> dict:
@@ -134,7 +156,7 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
                       t, round(page_h_pt * PT) - b)
 
     base_pp = d.paragraphs[0].element.get("paraPrIDRef", "0")
-    n = {"eq": 0, "pic": 0, "par": 0}
+    n = {"eq": 0, "pic": 0, "par": 0, "box": 0}
     st = {"body_cp": None, "first": True}
 
     def new_par():
@@ -182,6 +204,19 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
             continue
         paras = it["paras"] or [[("text", "")]]
         for pi, segs in enumerate(paras):
+            if len(segs) == 1 and segs[0][0] == "box":  # 조건 상자 시작·끝: 테두리 안 빈 문단 (원본처럼 위·아래 여백)
+                if segs[0][1] == "begin" and st.get("box") or segs[0][1] == "end" and not st.get("box"):
+                    continue
+                p = new_par()
+                last_p = p
+                if pi == 0 and it.get("col_break"):
+                    p.column_break = True
+                p.add_run("", char_pr_id_ref=st["body_cp"])
+                _box_format(d, p, body_pt, "edge")
+                st["box"] = segs[0][1] == "begin"
+                st["after_box"] = not st["box"]
+                n["box"] += segs[0][1] == "begin"
+                continue
             rows = [segs]
             tabs = None
             if len(segs) == 1 and segs[0][0] == "choices":
@@ -194,6 +229,8 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
                         p.column_break = True
                     if it.get("space_pt"):
                         p.spacing_before_pt = round(float(it["space_pt"]), 1)
+                if st.pop("after_box", False) and not st.get("box") and not (pi == 0 and ri == 0 and it.get("space_pt")):
+                    p.spacing_before_pt = round(0.5 * body_pt, 1)  # 상자 아랫줄이 다음 글에 붙지 않게
                 if tabs:
                     d.styles.apply_paragraph_format(paragraph=p, tab_stops=[{"pos_mm": t / MM, "type": "LEFT"} for t in tabs])
                 elif row and (all(k == "pic" for k, _ in row) or (len(row) == 1 and row[0][0] == "eq")):
@@ -201,8 +238,16 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
                 emit(p, row)
                 if not p.runs:
                     p.add_run("", char_pr_id_ref=st["body_cp"])
+                if st.get("box"):
+                    _box_format(d, p, body_pt, "body", "".join(v for k, v in row if k == "text"))
+        if st.get("box"):  # 상자 끝 표시를 못 받은 문제: 문제 끝에서 상자를 닫음
+            p = new_par()
+            p.add_run("", char_pr_id_ref=st["body_cp"])
+            _box_format(d, p, body_pt, "edge")
+            st["box"] = False
+            st["after_box"] = True
     buf = io.BytesIO()
     d.save(buf)
     with open(path, "wb") as f:
         f.write(buf.getvalue())
-    return {"paragraphs": n["par"], "equations": n["eq"], "pictures": n["pic"]}
+    return {"paragraphs": n["par"], "equations": n["eq"], "pictures": n["pic"], "boxes": n["box"]}

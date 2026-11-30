@@ -73,8 +73,8 @@ def _segs_for_hwp(para, body_pt):
     from latex2hwp import latex_to_hwp
     out = []
     for k, v in para:
-        if k == "text":
-            out.append(("text", v))
+        if k in ("text", "box"):  # box: 조건 상자 시작·끝 표시 (hwpx_writer 가 문단 테두리로 그림)
+            out.append((k, v))
         elif k == "image":
             out.append(("pic", figure_for_hwp(v, body_pt)))
         else:
@@ -156,6 +156,8 @@ def _put_number(hwp, num, erased):
     """문제 첫 문단 앞에 번호 "N. " 를 글자로. 번호를 못 지운 경우 인식된 번호(글자/수식)는 뺌"""
     if not hwp:
         return [[("text", f"{num}. ")]]
+    if len(hwp[0]) == 1 and hwp[0][0][0] == "box":  # 조건 상자로 시작하는 문제: 번호는 상자 앞 따로 한 문단
+        return [[("text", f"{num}. ")]] + hwp
     first = list(hwp[0])
     if not erased:
         while first and first[0][0] == "eq" and re.fullmatch(r"[\s{}]*(?:bold|rm|it)?[\s{}]*\d{1,2}[\s{}.,]*", first[0][1]):
