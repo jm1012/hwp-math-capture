@@ -65,3 +65,9 @@ def test_hangul_word_without_floating_stroke_untouched():
     items = [{"box": [15, 10, 90, 60], "kind": "text", "val": "AB"}]
     assert _reader(np.asarray(im))._overbar_words(im.convert("RGB"), items, 20, LH) == []
     assert len(items) == 1
+
+
+def test_hangul_span_whole_word_has_edge_flags():
+    sp = PassageReader._hangul_spans({"val": "이고", "box": [0, 0, 60, 30]}, 30, punct=True)
+    assert len(sp) == 1 and sp[0][4] and sp[0][5]
+    assert _snap_span(sp[0], [(2, 28), (31, 58)], 30)[:2] == (0, 60)

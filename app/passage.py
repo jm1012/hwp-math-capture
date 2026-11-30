@@ -82,19 +82,23 @@ def _snap_span(sp, runs, cw):
     자리에 대부분 든 잉크 묶음은 통째로 넣고, 걸치기만 한 묶음(옆 수식 글자)은 뺀다.
     (짐작한 경계가 글자 가운데를 지나가면 '고' 조각이 수식에 들어가 ω 가 되는 등)"""
     s0, s1 = sp[0], sp[1]
+    word0, word1 = (sp[4], sp[5]) if len(sp) >= 6 else (False, False)
+    if len(sp) >= 6 and not (word0 or word1):  # 낱말 가운데 한글: 두 끝 다 짐작이라 맞출 기준이 없음
+        return tuple(sp[:4])
     n0, n1 = s0, s1
     for a, c in runs:
         if c <= s0 or a >= s1 or c - a > 1.5 * cw:  # 안 겹침, 또는 여러 글자가 붙은 큰 묶음(경계를 모름)
             continue
         inside = a >= s0 and c <= s1
-        # 경계에 걸친 좁은 묶음(괄호, 1, |)은 수식 쪽: 한글 글자 조각은 걸친 채로 좁게 남는 일이 드묾
-        if inside or (c - a >= 0.4 * cw and min(c, s1) - max(a, s0) >= 0.5 * (c - a)):
+        # 글자 수로 짐작한 경계에 걸친 좁은 묶음(괄호, 1, |)은 수식 쪽. 낱말 상자 끝에 걸친 것은 그 낱말 글자('이' 의 ㅣ)
+        narrow_ok = c - a >= 0.4 * cw or (a < s0 and word0) or (c > s1 and word1)
+        if inside or (narrow_ok and min(c, s1) - max(a, s0) >= 0.5 * (c - a)):
             n0, n1 = min(n0, a), max(n1, c)
         elif a < s0:
             n0 = max(n0, c)
         else:
             n1 = min(n1, a)
-    return (n0, n1) + tuple(sp[2:]) if n1 > n0 else tuple(sp)
+    return (n0, n1) + tuple(sp[2:4]) if n1 > n0 else tuple(sp[:4])
 
 
 def _split_at_rules(boxes, gray, lh):
@@ -364,18 +368,57 @@ class PassageReader:
         if not HANGUL_RUN.search(v):
             return []
         if HANGUL_RUN.fullmatch(v) or re.fullmatch(r"[(\[<〈]\s*[가-힣]{1,2}\s*[)\]>〉]", v):
-            return [(x0, x1, y0, y1)]  # 한글 낱말, 조건 머리 "(가)" 는 괄호까지 글자
+            # 한글 낱말, 조건 머리 "(가)" 는 괄호까지 글자
+            return [(x0, x1, y0, y1, True, True, v) if punct else (x0, x1, y0, y1)]
         out = []
         for m in (_HANGUL_TEXT if punct else HANGUL_RUN).finditer(v):  # punct: 한글 뒤 닫는 괄호·문장 부호도 글 ("(k는 상수)" 의 ')')
             n = len(HANGUL_RUN.findall(m.group())[0]) if punct else m.end() - m.start()
             n += 0.4 * (m.end() - m.start() - n)  # 괄호·쉼표는 한글보다 좁음
             if m.end() == len(v):
-                out.append((x1 - n * cw, x1, y0, y1))
+                sp = (x1 - n * cw, x1, y0, y1)
             elif m.start() == 0:
-                out.append((x0, x0 + n * cw, y0, y1))
+                sp = (x0, x0 + n * cw, y0, y1)
             else:
-                L = len(v); out.append((x0 + (x1 - x0) * m.start() / L, x0 + (x1 - x0) * m.end() / L, y0, y1))
+                L = len(v); sp = (x0 + (x1 - x0) * m.start() / L, x0 + (x1 - x0) * m.end() / L, y0, y1)
+            # punct: 끝이 낱말 상자 끝(믿을 만함)인지, 글자 수로 짐작한 곳인지도 붙임 (_snap_span 용)
+            out.append(sp + (m.start() == 0, m.end() == len(v), m.group()) if punct else sp)
         return out
+
+    def _fit_span(self, img, sp, runs, cw):
+        """낱말 한쪽 끝에 붙은 한글 자리(sp)의 다른 쪽 끝은 글자 수 × 한 칸으로 짐작한 것이라 어긋나기 쉽다
+        ('sinθ+cosθ의' 의 θ 까지 한글 자리로 잡음). 짐작한 곳 근처의 빈 열마다 잘라 그 한글로 읽히는지 보고,
+        읽히는 것 중 가장 좁게 자른 곳을 쓴다. 마땅한 곳이 없으면 잉크 경계에 맞추기만 (_snap_span)."""
+        snapped = _snap_span(sp, runs, cw)
+        if len(sp) < 7 or sp[4] == sp[5]:
+            return snapped
+        want = "".join(HANGUL_RUN.findall(sp[6]))
+        g = self._gray if getattr(self, "_gray", None) is not None else np.asarray(img.convert("L"))
+        right = sp[5]  # 낱말 오른쪽 끝에 붙은 한글 → 왼쪽 끝을 찾음
+        e = sp[0] if right else sp[1]
+        if right:
+            cands = sorted({a for a, _ in runs if abs(a - e) <= 0.7 * cw and a < sp[1] - 0.3 * cw})
+        else:
+            cands = sorted({c for _, c in runs if abs(c - e) <= 0.7 * cw and c > sp[0] + 0.3 * cw})
+        best = None
+        for x in cands:
+            # 낱말 상자 끝이 글자 끝보다 조금 짧은 일이 있어 0.3칸 더 봄
+            part = _ink_box(g, [x, sp[2], sp[1] + 0.3 * cw, sp[3]] if right else [sp[0] - 0.3 * cw, sp[2], x, sp[3]], pad=1)
+            if part is None:
+                continue
+            # 가로는 잉크에 거의 붙여(옆 글자가 안 들게), 세로는 낱말 높이 그대로 (위아래를 딱 붙이면 '의' 를 'O' 로 읽음)
+            t, sc = self._rec_one(img, [part[0] - 2, sp[2], part[2] + 2, sp[3]])
+            w = part[2] - part[0]
+            _dbg("fit_span", sp[:2], want, x, part, t, sc)
+            if sc > 0.7 and "".join(HANGUL_RUN.findall(t)) == want and (best is None or w < best[0]):
+                best = (w, x)
+        if best is None:
+            return snapped
+        x = best[1]
+        if right:
+            prev = max((c for _, c in runs if c <= x), default=x)
+            return ((prev + x) / 2, snapped[1]) + tuple(sp[2:4])
+        nxt = min((a for a, _ in runs if a >= x), default=x)
+        return (snapped[0], (x + nxt) / 2) + tuple(sp[2:4])
 
     def _trim_edges(self, img, b, cw, sides=(1, -1), rows=None):
         """수식 박스 끝에 한글 글자(의, 이, 인 …)가 붙어 있거나 걸쳐 있으면 잘라낸다.
@@ -436,7 +479,9 @@ class PassageReader:
             if part is None or not (0.5 * cw <= part[2] - part[0] <= 1.4 * cw):
                 continue
             t, sc = self._rec_one(img, part)
-            w = part[2] - part[0]
+            # 넓이는 수식 전체 높이로 잼 (띠 위의 위첨자까지 잘라 낸 쪽에 들면 더 넓음)
+            full = _ink_box(g, [x, r0, seg[2], r1] if side == 1 else [seg[0], r0, x, r1], pad=1) or part
+            w = full[2] - full[0]
             # 그 글자로 읽히는 것 중 가장 좁게 자른 것 (옆 괄호 '{' 등을 붙여도 같은 글자로 읽히므로)
             if t == ch and sc > 0.7 and (best is None or w < best[0]):
                 best = (w, x)
@@ -861,11 +906,15 @@ class PassageReader:
                 else:
                     boxes += self._split_tall_at_hangul(b, ws, cw, gray0)
                 continue
+            # 한글 자리가 박스와 반 글자 넘게 겹치면 (가운데가 박스 밖이어도: 박스 끝에 걸친 '이다.')
             spans = sorted(sp for w in ws for sp in self._hangul_spans(w, cw, punct=True)
-                           if b[0] <= (sp[0] + sp[1]) / 2 <= b[2] and b[1] <= (sp[2] + sp[3]) / 2 <= b[3])
+                           if b[1] <= (sp[2] + sp[3]) / 2 <= b[3] and (
+                               b[0] <= (sp[0] + sp[1]) / 2 <= b[2]
+                               or (min(b[2], sp[1]) - max(b[0], sp[0]) >= 0.5 * cw
+                                   and ((sp[5] and sp[1] > b[2]) or (sp[4] and sp[0] < b[0])))))
             if spans:
                 runs = _ink_runs(gray0, b)
-                spans = sorted(_snap_span(sp, runs, cw) for sp in spans)
+                spans = sorted(self._fit_span(img, sp, runs, cw) for sp in spans)
             x = b[0]
             for s0, s1, *_ in spans + [(b[2], b[2])]:
                 if s0 - x > 0.3 * h and (not spans or _ink_box(gray0, [x, b[1], s0, b[3]])):
