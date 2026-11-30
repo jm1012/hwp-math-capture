@@ -22,6 +22,14 @@ from latex_fix import (clean_latex, fix_choices, o_after_math, single_letters, s
 _TAIL_O = re.compile(r"^(.*\S)\s+(?:O|o|\\mathrm\s*\{\s*O\s*\}|\\circ)\s*$", re.S)
 
 HANGUL_RUN = re.compile(r"[가-힣ㄱ-ㅎ]+")
+_FIT_TAIL = ").],?!·:;'\""
+
+
+def _fit_text(t: str) -> str:
+    """잘라 읽은 글에서 띄어쓰기와 끝 문장부호만 뗌 (앞에 붙은 ')' 나 숫자는 남겨 수식 조각이 든 것을 알아봄)"""
+    return re.sub(r"\s", "", t).rstrip(_FIT_TAIL)
+
+
 _HANGUL_TEXT = re.compile(r"[가-힣ㄱ-ㅎ]+[)\].,?!]*")
 
 
@@ -390,7 +398,7 @@ class PassageReader:
         읽히는 것 중 가장 좁게 자른 곳을 쓴다. 마땅한 곳이 없으면 잉크 경계에 맞추기만 (_snap_span)."""
         snapped = _snap_span(sp, runs, cw)
         if len(sp) < 7 or sp[4] == sp[5]:
-            return snapped
+            return snapped, False
         want = "".join(HANGUL_RUN.findall(sp[6]))
         g = self._gray if getattr(self, "_gray", None) is not None else np.asarray(img.convert("L"))
         right = sp[5]  # 낱말 오른쪽 끝에 붙은 한글 → 왼쪽 끝을 찾음
@@ -409,16 +417,17 @@ class PassageReader:
             t, sc = self._rec_one(img, [part[0] - 2, sp[2], part[2] + 2, sp[3]])
             w = part[2] - part[0]
             _dbg("fit_span", sp[:2], want, x, part, t, sc)
-            if sc > 0.7 and "".join(HANGUL_RUN.findall(t)) == want and (best is None or w < best[0]):
+            # 한글 말고 다른 글자(숫자·영문)까지 읽히면 수식 일부가 들어간 것 ('b에' 를 '6에' 로) → 안 씀
+            if sc > 0.7 and _fit_text(t) == want and (best is None or w < best[0]):
                 best = (w, x)
         if best is None:
-            return snapped
+            return snapped, False
         x = best[1]
         if right:
             prev = max((c for _, c in runs if c <= x), default=x)
-            return ((prev + x) / 2, snapped[1]) + tuple(sp[2:4])
+            return ((prev + x) / 2, snapped[1]) + tuple(sp[2:4]), True
         nxt = min((a for a, _ in runs if a >= x), default=x)
-        return (snapped[0], (x + nxt) / 2) + tuple(sp[2:4])
+        return (snapped[0], (x + nxt) / 2) + tuple(sp[2:4]), True
 
     def _trim_edges(self, img, b, cw, sides=(1, -1), rows=None):
         """수식 박스 끝에 한글 글자(의, 이, 인 …)가 붙어 있거나 걸쳐 있으면 잘라낸다.
@@ -914,7 +923,16 @@ class PassageReader:
                                    and ((sp[5] and sp[1] > b[2]) or (sp[4] and sp[0] < b[0])))))
             if spans:
                 runs = _ink_runs(gray0, b)
-                spans = sorted(self._fit_span(img, sp, runs, cw) for sp in spans)
+                fitted = []
+                for sp in spans:
+                    f, ok = self._fit_span(img, sp, runs, cw)
+                    # 가운데가 박스 밖인 한글 자리는 잘라 읽어 한글임이 확인됐고 박스를 반 넘게 덮지 않을 때만
+                    # (분수 ½ 를 '늘' 로 읽은 '늘일', 'b에대하여' 의 b 까지 덮는 짐작은 버림)
+                    if not b[0] <= (sp[0] + sp[1]) / 2 <= b[2] and (
+                            not ok or min(b[2], f[1]) - max(b[0], f[0]) > 0.5 * (b[2] - b[0])):
+                        continue
+                    fitted.append(f)
+                spans = sorted(fitted)
             x = b[0]
             for s0, s1, *_ in spans + [(b[2], b[2])]:
                 if s0 - x > 0.3 * h and (not spans or _ink_box(gray0, [x, b[1], s0, b[3]])):
