@@ -106,7 +106,8 @@ def build_passage_json(paras) -> str:
     secd, cold, eq_ref = head["ru"][0]["ch"][:3]
     eq_tpl = d["cs"].pop(eq_ref["co"])
     cp = head["ru"][0]["cp"]
-    paras = [p for p in paras if p] or [[("text", "")]]
+    # 조건 상자 시작·끝 표시 문단은 뺌 (붙여넣기는 아직 상자를 그리지 않음: 상자 안 글만 들어감)
+    paras = [p for p in paras if p and not (len(p) == 1 and p[0][0] == "box")] or [[("text", "")]]
     pids = [head_id] + [_new_id() for _ in paras[1:]]
     center_pp = None
     for i, segs in enumerate(paras):

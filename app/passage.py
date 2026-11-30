@@ -177,6 +177,63 @@ def _rule_rows(gray, width, frac=0.4):
     return [(a + b) / 2 for a, b in out]
 
 
+def find_boxes(gray, lh, th=160):
+    """조건 상자(네모 테두리): 위·아래 긴 가로줄 + 양 끝 세로줄, 안에 칸 나누는 선 없음.
+    〈보기〉 상자처럼 위 줄 가운데가 글자로 끊긴 것도 찾음. 결과: [(x0, y0, x1, y1, 위줄 끊김)]"""
+    ink = gray < th
+    H, W = ink.shape
+    tol = max(6, round(0.012 * W))
+    # 줄마다 긴 잉크 줄기 (위 줄이 '보기' 글자로 끊긴 상자도 잡으려고 짧은 조각을 이어 봄)
+    segs = []
+    for y in np.nonzero(ink.sum(axis=1) >= 0.15 * W)[0].tolist():
+        d = np.diff(np.concatenate([[0], ink[y].astype(np.int8), [0]]))
+        st, en = np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]
+        rs = [(a, b) for a, b in zip(st.tolist(), en.tolist()) if b - a >= 0.08 * W]
+        if not rs:
+            continue
+        cur = list(rs[0]) + [rs[0][1] - rs[0][0], 0]
+        for a, b in rs[1:]:
+            if a - cur[1] <= 0.35 * W:
+                cur[3] = max(cur[3], a - cur[1]); cur[1] = b; cur[2] += b - a
+            else:
+                segs.append((y, *cur)); cur = [a, b, b - a, 0]
+        segs.append((y, *cur))
+    lines = []  # [y0, y1, x0, x1, 끊긴 폭]
+    for y, a, b, ink_len, gap in segs:
+        if b - a < 0.3 * W:
+            continue
+        for ln in lines:
+            if y - ln[1] <= 3 and abs(a - ln[2]) <= tol and abs(b - ln[3]) <= tol:
+                ln[1] = y; ln[4] = min(ln[4], gap); break
+        else:
+            lines.append([y, y, a, b, gap])
+    out = []
+    for i, (ty0, ty1, a, b, gap) in enumerate(lines):
+        for j in range(i + 1, len(lines)):
+            by0, by1, c, e, gap2 = lines[j]
+            if abs(a - c) > tol or abs(b - e) > tol or by0 - ty1 < 1.2 * lh:
+                continue
+            if gap2 > 0:  # 아래 줄은 끊기지 않음
+                break
+            x0, x1 = min(a, c), max(b, e)
+            col = lambda x: ink[ty1:by0 + 1, max(0, x - 2):x + 3].any(axis=1).mean()  # noqa: E731
+            if col(x0 + 1) < 0.9 or col(x1 - 2) < 0.9:
+                break
+            # 안쪽에 세로줄·가로줄(표 칸)이 있으면 상자가 아님
+            inner = ink[ty1 + 2:by0 - 1, x0 + 4:x1 - 4]
+            if inner.size and (inner.mean(axis=0).max() >= 0.9 or inner.mean(axis=1).max() >= 0.9):
+                break
+            out.append([int(x0), int(ty0), int(x1), int(by1), gap > 0])
+            break
+    # 다른 상자 안에 든 상자(겹친 상자)는 바깥 것만
+    out = [r for r in out if not any(o is not r and o[0] <= r[0] + 2 and o[1] <= r[1] + 2 and o[2] >= r[2] - 2
+                                     and o[3] >= r[3] - 2 for o in out)]
+    # 줄줄이 붙은 칸(표의 줄)은 상자가 아님
+    out = [r for r in out if not any(o is not r and (abs(o[1] - r[3]) <= 3 or abs(o[3] - r[1]) <= 3)
+                                     and abs(o[0] - r[0]) <= tol for o in out)]
+    return out
+
+
 def _cut_marks(b, marks):
     """수식 박스가 보기 번호 동그라미를 품고 있으면 동그라미 자리에서 잘라 여러 박스로 나눈다.
     (보기 줄 전체, 또는 두 줄짜리 보기를 수식 하나로 잡은 경우). 결과: 박스 목록"""
@@ -803,6 +860,11 @@ class PassageReader:
                  for cy, segs in merge_lines(items, with_y=True)]
         # 상자 테두리 같은 긴 가로줄 위·아래 줄은 한 문단으로 잇지 않음 ("(나) …" 와 상자 밖 다음 줄)
         lines += [(y, [("rule", "")]) for y in _rule_rows(self._gray, img.width)]
+        # 조건 상자(네모 테두리): 상자 안 문단 앞뒤에 [("box", "begin")], [("box", "end")] 문단을 넣음 (한글에서 문단 테두리로 그림)
+        try:
+            lines += self._box_marks(items, fig_items, lh)
+        except Exception:  # noqa: BLE001  상자를 못 찾아도 글은 그대로
+            pass
         lines = insert_figures(lines, fig_items)
         paras = fix_choice_runs(fix_condition_labels(to_paragraphs(lines)))
         paras = [_attach_scripts([(k, _fix_words(v) if k == "text" else v) for k, v in p]) for p in paras]
@@ -811,8 +873,25 @@ class PassageReader:
             paras = [respace_paragraph(self.spacer, p, after_math=i > 0 and bool(paras[i - 1]) and paras[i - 1][-1][0] == "math")
                      for i, p in enumerate(paras)]
         if letters is not None:
-            paras = [unify_letters(p, *letters) for p in paras]
-        return [space_choices(_split_commas(p)) for p in paras]
+            paras = [p if is_box(p) else unify_letters(p, *letters) for p in paras]
+        return [p if is_box(p) else space_choices(_split_commas(p)) for p in paras]
+
+    def _box_marks(self, items, fig_items, lh):
+        """조건 상자: 글·수식이 들어 있고, 글 폭의 대부분을 차지하고, 그림과 겹치지 않는 네모 테두리.
+        결과: 상자 시작·끝 표시 줄 [(y, [("box", "begin")]), (y, [("box", "end")])]"""
+        if not items:
+            return []
+        xs0 = min(it["box"][0] for it in items); xs1 = max(it["box"][2] for it in items)
+        out = []
+        for x0, y0, x1, y1, label in find_boxes(self._gray, lh):
+            b = [x0, y0, x1, y1]
+            if x1 - x0 < 0.6 * (xs1 - xs0) or any(_inter(f["box"], b) > 0.2 * _area(f["box"]) for f in fig_items):
+                continue
+            if not any(_center_in(it["box"], [b]) for it in items):
+                continue
+            top = y0 - (0.6 * lh if label else 0)  # 〈보기〉 상자: 위 줄에 걸친 '〈보기〉' 글자도 상자 안으로
+            out += [(top - 0.01, [("box", "begin")]), (y1 + 0.01, [("box", "end")])]
+        return out
 
 
 _MISSED_ROOT = re.compile(r"√|\dV\d")
@@ -1112,6 +1191,13 @@ def to_paragraphs(lines):
         if segs[0][0] == "rule":
             prev_alone = True
             continue
+        if segs[0][0] == "box":  # 조건 상자 시작·끝: 혼자 한 문단 (빈 상자는 뺌)
+            if segs[0][1] == "end" and paras and is_box(paras[-1]) and paras[-1][0][1] == "begin":
+                paras.pop()
+            else:
+                paras.append(list(segs))
+            prev_alone = True
+            continue
         if any(k == "image" for k, _ in segs):  # 그림은 혼자 한 문단
             paras.append(list(segs)); prev_alone = True
             continue
@@ -1128,6 +1214,16 @@ def to_paragraphs(lines):
     return paras
 
 
+def is_box(p):
+    """조건 상자 시작·끝 표시 문단인가"""
+    return len(p) == 1 and p[0][0] == "box"
+
+
+def strip_boxes(paras):
+    """조건 상자 표시 문단을 뺀 문단들 (상자를 못 그리는 곳: 글자 복사 등)"""
+    return [p for p in paras if not is_box(p)]
+
+
 def _ends_sentence(segs):
     k, v = segs[-1]
     return k == "text" and bool(_END.search(v))
@@ -1139,4 +1235,4 @@ def _md(k, v):
 
 def to_markdown(paras) -> str:
     """다른 프로그램용 글자: 수식은 $…$ 로 감쌈"""
-    return "\n".join("".join(_md(k, v) for k, v in p) for p in paras)
+    return "\n".join("".join(_md(k, v) for k, v in p) for p in strip_boxes(paras))

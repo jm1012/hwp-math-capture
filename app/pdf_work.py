@@ -366,6 +366,9 @@ def preview_text(paras, num=None) -> str:
     lines = []
     for i, para in enumerate(paras):
         out = []
+        if len(para) == 1 and para[0][0] == "box":  # 조건 상자 시작·끝
+            lines.append("┌──── 조건 상자 ────" if para[0][1] == "begin" else "└──────────────")
+            continue
         for k, v in para:
             if k == "text":
                 out.append(v)
@@ -377,7 +380,8 @@ def preview_text(paras, num=None) -> str:
                 except Exception:  # noqa: BLE001
                     out.append("〔LaTeX: " + v + "〕")
         line = "".join(out)
-        if i == 0 and num is not None:
+        if num is not None and not any(o for o in lines if not o.startswith(("┌", "└"))) and i == next(
+                j for j, q in enumerate(paras) if not (len(q) == 1 and q[0][0] == "box")):
             line = f"{num}. " + line
         lines.append(line)
     return "\n".join(lines)

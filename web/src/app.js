@@ -283,14 +283,20 @@ function resultNode(result) {
   div.className = 'res';
   if (result == null) { div.textContent = '(시험 안내 상자 — 그대로 넣음)'; return div; }
   if (cur && cur.kind === 'notice') { const n = document.createElement('p'); n.className = 'muted small'; n.textContent = '시험 안내 상자 (인식하지 않고 글 그대로 넣음)'; div.appendChild(n); }
+  let into = div;  // 조건 상자 안 문단은 테두리 상자(.condbox) 안에
   for (const para of result) {
+    if (para.length === 1 && para[0][0] === 'box') {
+      if (para[0][1] === 'begin') { into = document.createElement('div'); into.className = 'condbox'; into.title = '조건 상자 (한글 파일에 네모 테두리로 들어감)'; div.appendChild(into); }
+      else into = div;
+      continue;
+    }
     const p = document.createElement('p');
     for (const seg of para) {
       if (seg[0] === 'text') p.appendChild(document.createTextNode(seg[1]));
       else if (seg[0] === 'math') p.appendChild(mathHtml(seg[1], seg[2]));
       else if (seg[0] === 'image') { const im = new Image(); im.src = 'data:image/png;base64,' + seg[1]; im.alt = '그림'; p.appendChild(im); }
     }
-    div.appendChild(p);
+    into.appendChild(p);
   }
   return div;
 }
