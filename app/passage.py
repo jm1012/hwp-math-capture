@@ -25,6 +25,15 @@ HANGUL_RUN = re.compile(r"[가-힣ㄱ-ㅎ]+")
 _FIT_TAIL = ").],?!·:;'\""
 
 
+def _hangul_mid(sp) -> float:
+    """한글 자리(punct=True 꼴)에서 끝 문장부호(0.4칸씩)를 뺀 한글 부분의 가운데"""
+    t = sp[6]
+    nh = len("".join(HANGUL_RUN.findall(t)))
+    npun = len(t) - len(t.rstrip(_FIT_TAIL))
+    end = sp[0] + (sp[1] - sp[0]) * nh / max(1e-6, nh + 0.4 * npun) if nh else sp[1]
+    return (sp[0] + end) / 2
+
+
 def _fit_text(t: str) -> str:
     """잘라 읽은 글에서 띄어쓰기와 끝 문장부호만 뗌 (앞에 붙은 ')' 나 숫자는 남겨 수식 조각이 든 것을 알아봄)"""
     return re.sub(r"\s", "", t).rstrip(_FIT_TAIL)
@@ -920,9 +929,9 @@ class PassageReader:
                            if b[1] <= (sp[2] + sp[3]) / 2 <= b[3] and (
                                b[0] <= (sp[0] + sp[1]) / 2 <= b[2]
                                or (min(b[2], sp[1]) - max(b[0], sp[0]) >= 0.5 * cw
-                                   and ((sp[5] and sp[1] > b[2]) or (sp[4] and sp[0] < b[0])
-                                        # 낱말 가운데 한글: 끝 문장부호까지 넣어 짐작하면 가운데가 밀림 ('σ>0이다.Z가')
-                                        or not (sp[4] or sp[5])))))
+                                   and ((sp[5] and sp[1] > b[2]) or (sp[4] and sp[0] < b[0])))
+                               # 낱말 가운데 한글: 끝 문장부호를 빼고 본 가운데 ('σ>0이다.Z가' 의 '.' 때문에 밀리지 않게)
+                               or (not (sp[4] or sp[5]) and b[0] <= _hangul_mid(sp) <= b[2])))
             if spans:
                 runs = _ink_runs(gray0, b)
                 fitted = []
