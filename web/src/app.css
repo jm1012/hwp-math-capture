@@ -135,3 +135,19 @@ a { color: var(--accent); }
 
 /* 조건 상자: 한글 파일에서 네모 테두리로 들어가는 문단들 */
 .res .condbox { border: 1px solid var(--fg, #222); padding: 2px 10px; margin: 6px 0; }
+
+/* 한글 서식 */
+.fmt { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
+.fmt summary { cursor: pointer; font-weight: 600; }
+.fmt summary span { font-weight: 400; color: var(--muted); }
+.fmt-body { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 10px; }
+.fmt-form { flex: 1 1 320px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.fmt-form fieldset { border: 1px solid var(--line); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 6px 10px; margin: 0; }
+.fmt-form input[type=number] { width: 5em; font: inherit; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--fg); }
+.fmt-form button { align-self: flex-start; }
+.fmt-prev { flex: 0 1 240px; margin: 0; }
+.fmt-prev svg { width: 100%; max-width: 240px; height: auto; display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+.fmt-prev .paper { fill: #ffffff; stroke: var(--muted); }
+.fmt-prev .ln { fill: #c9d1d9; } .fmt-prev .num { fill: var(--accent); }
+.fmt-prev .empty { fill: none; stroke: #8c959f; stroke-dasharray: 3 3; } .fmt-prev .empty-t { fill: #8c959f; }
+.fmt-prev .mid { stroke: #57606a; }

@@ -174,8 +174,10 @@ def _put_number(hwp, num, erased):
 
 
 def convert(pdf_path: str, out_path: str, reader, *, pages: str | None = None, dpi: int = 150,
-            figures: bool = True, letters=None, progress=None, cancel=None, log=None, debug_dir=None, work_dir=None) -> Report:
+            figures: bool = True, letters=None, progress=None, cancel=None, log=None, debug_dir=None, work_dir=None,
+            fmt=None) -> Report:
     """reader: passage.PassageReader (또는 같은 꼴로 부를 수 있는 것, rec_image 필요).
+    fmt: 한글 서식 (hwp_format; None 이면 원본과 같게).
     progress(완료 수, 전체 수, 글) 로 진행 상황을 알림. cancel: threading.Event (set 되면 멈춤, 지금까지 결과는 저장 안 함)"""
     from hwpx_writer import write_hwpx
 
@@ -282,12 +284,12 @@ def convert(pdf_path: str, out_path: str, reader, *, pages: str | None = None, d
         ids = {id(info): n for n, info in enumerate(page_info)}
         save(Work(dir=work_dir, pdf=pdf_path, out=out_path, dpi=dpi, figures=figures, letters=letters,
                   page_info=page_info, probs=[p for p, _, _ in jobs], pinfo=[ids[id(inf)] for _, _, inf in jobs],
-                  results=results, ems=ems, flags=flags, edited=[False] * len(jobs), regions=regions), crops)
+                  results=results, ems=ems, flags=flags, edited=[False] * len(jobs), regions=regions, fmt=fmt), crops)
         rep.work_dir = work_dir
     rep.flagged = [(p.page + 1, p.num, f) for (p, _, _), f in zip(jobs, flags) if f]
 
     say(base * 4 - 1, base * 4, "한글 파일 저장 중")
-    rep.counts = build([(p, inf) for p, _, inf in jobs], results, page_info, ems, dpi, out_path)
+    rep.counts = build([(p, inf) for p, _, inf in jobs], results, page_info, ems, dpi, out_path, fmt=fmt)
     # 빠진 번호 경고 (1, 2, 4 → 3번 없음). 선택과목처럼 번호가 다시 작아지는 곳은 새 묶음으로 봄
     nums = rep.problems
     for a, b in zip(nums, nums[1:]):
@@ -298,9 +300,8 @@ def convert(pdf_path: str, out_path: str, reader, *, pages: str | None = None, d
     return rep
 
 
-def build(jobs, results, page_info, ems, dpi, out_path):
-    """인식 결과 → .hwpx (다시 인식하지 않음). jobs: (문제, 쪽 정보) 목록. → 문단·수식·그림 개수"""
-    from hwpx_writer import write_hwpx
+def layout_auto(jobs, page_info, ems, dpi) -> dict:
+    """원본에서 잰 쪽 모양: 종이, 여백(왼, 오, 위, 아래), 단 수, 단 간격, 본문 글자 크기 (pt). 한글 서식의 '원본' 값"""
     # 글자 크기·쪽 여백 (원본에서 잼)
     em_px = statistics.median(ems) if ems else dpi * 10 / 72
     body_pt = min(14.0, max(8.0, round(em_px / dpi * 72 * 2) / 2))
@@ -326,7 +327,21 @@ def build(jobs, results, page_info, ems, dpi, out_path):
     gap = statistics.median(gaps) * px2pt if gaps else 24
     left, right = max(14.0, left - 4), max(14.0, right - 4)
     top, bot = max(14.0, min(top, 0.25 * H * px2pt)), max(14.0, min(bot, 0.2 * H * px2pt))
-    col_h = H * px2pt - top - bot
+    return {"page_w_pt": W * px2pt, "page_h_pt": H * px2pt, "margins_pt": (left, right, top, bot), "cols": ncols,
+            "col_gap_pt": gap, "body_pt": body_pt}
+
+
+def build(jobs, results, page_info, ems, dpi, out_path, fmt=None):
+    """인식 결과 → .hwpx (다시 인식하지 않음). jobs: (문제, 쪽 정보) 목록. → 문단·수식·그림 개수
+    fmt: 한글 서식 (hwp_format; None 이면 원본과 같게)"""
+    from hwpx_writer import write_hwpx
+    import hwp_format
+    px2pt = 72 / dpi
+    auto = layout_auto(jobs, page_info, ems, dpi)
+    body_pt = auto["body_pt"]
+    res = hwp_format.resolve(fmt, auto)
+    body_pt = res["body_pt"]
+    col_h = res["page_h_pt"] - res["margins_pt"][2] - res["margins_pt"][3]
 
     # 문서 만들기: 원본 단이 바뀌면 단 나누기, 문제 사이 빈칸은 원본 간격만큼
     items = []
@@ -356,11 +371,25 @@ def build(jobs, results, page_info, ems, dpi, out_path):
         if p.num is None and prev_item is not None and not col_break:
             prev_item["paras"] += hwp
         else:
-            items.append({"paras": hwp, "col_break": col_break, "space_pt": space if space > body_pt else 0})
+            first = prev_item is None
+            it = {"paras": hwp, "col_break": col_break, "space_pt": space if space > body_pt else 0}
+            # 서식: 원본 단 나누기 대신 문제마다 새 단/쪽, 문제 사이 간격 고정
+            if not res["keep_col_breaks"]:
+                it["col_break"] = False
+            if res["break_each"] == "column" and not first:
+                it["col_break"] = True
+            elif res["break_each"] == "page" and not first:
+                it["col_break"], it["page_break"] = False, True
+            if res["problem_gap_pt"] is not None:
+                it["space_pt"] = 0 if first or it["col_break"] or it.get("page_break") else res["problem_gap_pt"]
+            elif not res["keep_col_breaks"] and col_break:
+                it["space_pt"] = 0 if first else 2 * body_pt  # 원본 단 첫 문제 자리: 이어 쓰므로 보통 간격
+            items.append(it)
         prev_key, prev_bottom = key, box[3]
 
-    return write_hwpx(out_path, items, page_w_pt=W * px2pt, page_h_pt=H * px2pt,
-                            margins_pt=(left, right, top, bot), cols=ncols, col_gap_pt=gap, body_pt=body_pt)
+    return write_hwpx(out_path, items, page_w_pt=res["page_w_pt"], page_h_pt=res["page_h_pt"],
+                      margins_pt=res["margins_pt"], cols=res["cols"], col_gap_pt=res["col_gap_pt"],
+                      col_line=res["col_line"], left_only=res["left_only"], body_pt=body_pt)
 
 
 def default_reader():

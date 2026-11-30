@@ -37,8 +37,8 @@ class LockedReader:
 
 
 class PdfDialog:
-    def __init__(self, root: tk.Tk, rec, cfg: dict, on_close=None):
-        self.rec, self.cfg, self.on_close = rec, cfg, on_close
+    def __init__(self, root: tk.Tk, rec, cfg: dict, on_close=None, save_cfg=None):
+        self.rec, self.cfg, self.on_close, self.save_cfg = rec, cfg, on_close, save_cfg
         self.cancel = threading.Event()
         self.worker = None
         w = self.win = tk.Toplevel(root)
@@ -59,13 +59,20 @@ class PdfDialog:
         self.out = tk.StringVar()
         tk.Entry(w, textvariable=self.out, width=46, font=f).grid(row=2, column=1, padx=6, pady=(6, 0))
         tk.Button(w, text="바꾸기…", font=f, command=self._pick_out).grid(row=2, column=2, pady=(6, 0))
+        tk.Label(w, text="한글 서식", font=f, bg="white").grid(row=3, column=0, sticky="w", pady=(6, 0))
+        import hwp_format
+        self.fmt = hwp_format.normalize(cfg.get("hwp_format"))
+        self.fmt_label = tk.Label(w, text=hwp_format.summary(self.fmt), font=("Malgun Gothic", 9), bg="white", fg="#333",
+                                  anchor="w", justify="left", wraplength=380)
+        self.fmt_label.grid(row=3, column=1, sticky="we", padx=6, pady=(6, 0))
+        tk.Button(w, text="바꾸기…", font=f, command=self._pick_format).grid(row=3, column=2, pady=(6, 0))
         self.bar = ttk.Progressbar(w, length=440, mode="determinate", maximum=1000)
-        self.bar.grid(row=3, column=0, columnspan=3, pady=(12, 4), sticky="we")
+        self.bar.grid(row=4, column=0, columnspan=3, pady=(12, 4), sticky="we")
         self.msg = tk.Label(w, text="본인이 쓸 권리가 있는 자료만 변환하세요. 문제마다 몇 초씩 걸립니다.",
                             font=("Malgun Gothic", 9), bg="white", fg="#555", anchor="w", justify="left", wraplength=520)
-        self.msg.grid(row=4, column=0, columnspan=3, sticky="we")
+        self.msg.grid(row=5, column=0, columnspan=3, sticky="we")
         bar = tk.Frame(w, bg="white")
-        bar.grid(row=5, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        bar.grid(row=6, column=0, columnspan=3, sticky="e", pady=(10, 0))
         self.go = tk.Button(bar, text="변환 시작", font=f, width=10, command=self._start)
         self.go.pack(side="left")
         self.stop = tk.Button(bar, text="취소", font=f, width=8, command=self._cancel, state="disabled")
@@ -75,7 +82,7 @@ class PdfDialog:
         self.review_btn = tk.Button(bar, text="문제 확인", font=f, width=9, command=self._review, state="disabled")
         self.review_btn.pack(side="left", padx=(6, 0))
         tk.Button(w, text="예전 변환 결과 확인…", font=("Malgun Gothic", 9), command=self._open_work).grid(
-            row=6, column=0, columnspan=2, sticky="w", pady=(6, 0))
+            row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.work_dir = None
         w.protocol("WM_DELETE_WINDOW", self._close)
         import dropfiles
@@ -117,6 +124,21 @@ class PdfDialog:
         if p:
             self.out.set(os.path.normpath(p))
 
+    def _pick_format(self):
+        from format_dialog import FormatDialog
+        FormatDialog(self.win, self.fmt, self._set_format)
+
+    def _set_format(self, fmt):
+        import hwp_format
+        self.fmt = fmt
+        self.fmt_label.config(text=hwp_format.summary(fmt))
+        self.cfg["hwp_format"] = fmt  # 다음 변환에도 (설정 파일에 저장)
+        if self.save_cfg:
+            try:
+                self.save_cfg()
+            except Exception:  # noqa: BLE001  저장 못 해도 이번 변환에는 적용
+                pass
+
     def _say(self, text, color="#555"):
         self.msg.config(text=text, fg=color)
 
@@ -146,6 +168,7 @@ class PdfDialog:
         self.worker.start()
 
     def _run(self, pdf, out, pages):
+        import hwp_format
         from pdf_convert import Cancelled, convert
         from pdf_work import work_dir_for
         try:
@@ -158,7 +181,7 @@ class PdfDialog:
             rep = convert(pdf, out, LockedReader(self.rec), pages=pages, dpi=int(c.get("pdf_dpi", 150)),
                           figures=bool(c.get("figures", True)), letters=letters,
                           progress=lambda d, t, m: self.win.after(0, self._progress, d, t, m), cancel=self.cancel,
-                          work_dir=work_dir_for(out))
+                          work_dir=work_dir_for(out), fmt=None if hwp_format.is_default(self.fmt) else self.fmt)
             self.win.after(0, self._done, rep, out)
         except Cancelled:
             self.win.after(0, self._fail, "취소했습니다. 파일은 만들지 않았습니다.")

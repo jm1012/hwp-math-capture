@@ -43,6 +43,7 @@ class Work:
     edited: list = field(default_factory=list)      # 확인 창에서 결과를 바꾼 문제
     regions: list = field(default_factory=list)     # 문제마다 영역 [{"box": 문제 그림 픽셀, "kind": math/text/image}]
     user_regions: list = field(default_factory=list)  # 사용자가 정한 영역 (있으면 다시 읽을 때 씀)
+    fmt: dict | None = None                         # 한글 서식 (hwp_format; None 이면 원본과 같게)
 
     def label(self, k: int) -> str:
         p = self.probs[k]
@@ -238,7 +239,7 @@ def save(work: Work, crops=None):
         "probs": [asdict(p) for p in work.probs], "pinfo": work.pinfo,
         "results": [_paras_to_json(r, k, figdir) for k, r in enumerate(work.results)],
         "ems": work.ems, "flags": work.flags, "edited": work.edited,
-        "regions": work.regions, "user_regions": work.user_regions,
+        "regions": work.regions, "user_regions": work.user_regions, "fmt": work.fmt,
     }
     tmp = os.path.join(work.dir, "work.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
@@ -266,7 +267,7 @@ def load(wdir: str) -> Work:
                 pinfo=d["pinfo"], results=[_paras_from_json(r, wdir) for r in d["results"]], ems=d.get("ems", []),
                 flags=d.get("flags") or [[] for _ in range(n)], edited=d.get("edited") or [False] * n,
                 regions=d.get("regions") or [[] for _ in range(n)],
-                user_regions=d.get("user_regions") or [[] for _ in range(n)])
+                user_regions=d.get("user_regions") or [[] for _ in range(n)], fmt=d.get("fmt"))
 
 
 def crop_path(work: Work, k: int) -> str:
@@ -394,7 +395,13 @@ def body_pt(work: Work) -> float:
     return min(14.0, max(8.0, round(em_px / work.dpi * 72 * 2) / 2))
 
 
+def layout_auto(work: Work) -> dict:
+    """한글 서식 창의 '원본' 값 (원본 PDF 에서 잰 쪽 모양)"""
+    from pdf_convert import layout_auto as la
+    return la(work.jobs(), work.page_info, work.ems, work.dpi)
+
+
 def rebuild(work: Work, out_path: str | None = None):
     """작업 파일의 결과로 .hwpx 다시 저장 (인식은 다시 하지 않음)"""
     from pdf_convert import build
-    return build(work.jobs(), work.results, work.page_info, work.ems, work.dpi, out_path or work.out)
+    return build(work.jobs(), work.results, work.page_info, work.ems, work.dpi, out_path or work.out, fmt=work.fmt)

@@ -93,7 +93,7 @@ def convert(job: int, pdf_path: str, out_name: str, opts_json: str, progress) ->
         if opts.get("letters_unify", True) else None
     rep = conv(pdf_path, out, _rec.passage, pages=opts.get("pages") or None, dpi=int(opts.get("dpi", 150)),
                figures=bool(opts.get("figures", True)), letters=letters, work_dir=wdir,
-               progress=lambda d, t, m: progress(d, t, m), cancel=_Cancel())
+               progress=lambda d, t, m: progress(d, t, m), cancel=_Cancel(), fmt=_fmt(opts.get("fmt")))
     import pdf_work as W
     w = W.load(wdir)
     w.pdf, w.out = pdf_path, out
@@ -223,9 +223,18 @@ def drop(k: int):
     _cand.pop(k, None)
 
 
-def rebuild() -> str:
-    """바꾼 결과로 .hwpx 다시 만들기 (인식은 다시 하지 않음)"""
+def _fmt(f):
+    """한글 서식 (hwp_format). 원본과 같으면 None"""
+    import hwp_format
+    return None if not f or hwp_format.is_default(f) else hwp_format.normalize(f)
+
+
+def rebuild(fmt_json: str = "") -> str:
+    """바꾼 결과로 .hwpx 다시 만들기 (인식은 다시 하지 않음). fmt_json: 한글 서식 (주면 그 서식으로)"""
     import pdf_work as W
+    if fmt_json:
+        _work.fmt = _fmt(json.loads(fmt_json))
+        W.save(_work)
     counts = W.rebuild(_work)
     return json.dumps({"out": _work.out, "counts": counts}, ensure_ascii=False)
 

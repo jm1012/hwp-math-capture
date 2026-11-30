@@ -48,6 +48,7 @@ class ReviewDialog:
         tk.Checkbutton(top, text="확인할 문제(⚠)만 보기", variable=self.only, bg="white", font=F,
                        command=self._fill).pack(side="left")
         tk.Button(top, text="한글 파일 다시 저장", font=F, command=self._rebuild).pack(side="right")
+        tk.Button(top, text="한글 서식…", font=F, command=self._format).pack(side="right", padx=6)
         self.summary = tk.Label(top, text="", bg="white", font=FS, fg="#555")
         self.summary.pack(side="left", padx=12)
 
@@ -370,6 +371,23 @@ class ReviewDialog:
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             self.say(f"복사하지 못했습니다: {e}", "#d1242f")
+
+    def _format(self):
+        from format_dialog import FormatDialog
+        try:
+            auto = W.layout_auto(self.work)
+        except Exception:  # noqa: BLE001
+            auto = None
+        FormatDialog(self.win, self.work.fmt, self._set_format, auto=auto, ok_text="이 서식으로 저장")
+
+    def _set_format(self, fmt):
+        import hwp_format
+        self.work.fmt = None if hwp_format.is_default(fmt) else fmt
+        try:
+            W.save(self.work)
+        except OSError:
+            pass
+        self._rebuild()
 
     def _rebuild(self):
         out = self.work.out
