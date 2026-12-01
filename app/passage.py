@@ -569,6 +569,144 @@ class PassageReader:
                         items.append({"box": t, "kind": "text", "val": v})
         return out
 
+    def _grow_rows(self, t, lo, hi, lh):
+        """상자 t 를 위아래로 잉크가 이어지는 데까지 넓힘 (lo~hi 안, 빈 줄이 0.15줄 넘게 이어지면 멈춤: 윗줄 글자를 끌어오지 않게)"""
+        g = self._gray
+        x0, x1 = int(max(0, t[0])), int(min(g.shape[1], t[2]))
+        ink = (g[:, x0:x1] < 160).any(axis=1) if x1 > x0 else None
+        if ink is None:
+            return list(t)
+        gap = max(2, int(0.15 * lh))
+        y0, y1 = int(t[1]), int(t[3])
+        y, blank = y0 - 1, 0
+        while y >= max(0, int(lo)) and blank <= gap:
+            blank = 0 if ink[y] else blank + 1
+            if ink[y]:
+                y0 = y
+            y -= 1
+        y, blank = y1, 0
+        while y < min(len(ink), int(hi)) and blank <= gap:
+            blank = 0 if ink[y] else blank + 1
+            if ink[y]:
+                y1 = y + 1
+            y += 1
+        return [t[0], min(t[1], y0), t[2], max(t[3], y1)]
+
+    def _choice_math(self, img, items, choice_items, lh, maths=()):
+        """선지 줄에서 번호(①~⑤) 바로 뒤 선지 값 자리의 글 조각 중 한글이 없는 것을 빼고 그 자리를 수식 상자로 돌려준다.
+        선지 값은 거의 늘 수식(숫자·분수·근호)이고, 글자 OCR 은 분수를 '2|3' 처럼 한 줄로 읽어 틀리므로.
+        한글이 든 선지(ㄱ, ㄴ / 참·거짓 같은 말)는 그대로 둠.
+        번호는 동그라미로 찾은 것과 OCR 이 읽은 것을 쓰고, 못 찾은 번호 자리는 선지 번호들의 고른 간격으로 짐작
+        (그 자리의 숫자 하나는 번호를 숫자로 읽은 것: 번호로 바꿈)."""
+        known = [(CHOICE_MARKS.index(c["val"]), c["box"]) for c in choice_items] + \
+            [(CHOICE_MARKS.index(str(it["val"]).strip()), it["box"]) for it in items
+             if it["kind"] == "text" and str(it["val"]).strip() in CHOICE_MARKS]
+        _dbg("choice_math", known)
+        if len(known) < 2:
+            return []
+        rows = []
+        for k, b in sorted(known, key=lambda kb: kb[1][1]):
+            my = (b[1] + b[3]) / 2
+            r = next((r for r in rows if r["y0"] <= my <= r["y1"]), None)
+            if r is None:
+                r = {"y0": b[1], "y1": b[3], "m": {}}
+                rows.append(r)
+            r["m"].setdefault(k, b)
+            r.setdefault("all", []).append(b)
+        steps = [(r["m"][j][0] - r["m"][i][0]) / (j - i) for r in rows for i, j in zip(sorted(r["m"]), sorted(r["m"])[1:])]
+        if not steps:
+            return []
+        d = float(np.median(steps))
+        mw = float(np.median([b[2] - b[0] for _, b in known]))
+        if d < 2 * lh:
+            return []
+        out = []
+        base = 0  # 줄마다 번호는 앞 줄에 이어서 (번호 글자는 나중에 fix_choice_runs 가 차례로 바로잡음)
+        for r in rows:
+            # 이 줄의 번호 자리: 찾은 동그라미(겹친 것은 하나로) + 그 사이·앞뒤의 못 찾은 자리를 고른 간격 d 로 짐작
+            xs = []
+            for b in sorted(r["all"], key=lambda b: b[0]):
+                if not xs or b[0] - xs[-1][0][0] > 0.6 * mw:
+                    xs.append((b, True))
+            filled = []
+            for i, (b, f) in enumerate(xs):
+                if i:
+                    p0 = filled[-1][0][0]
+                    n = int(round((b[0] - p0) / d))
+                    for j in range(1, n):
+                        x = p0 + j * d
+                        filled.append(([x, r["y0"], x + mw, r["y1"]], False))
+                filled.append((b, f))
+            while len(filled) < 5 - base and filled[-1][0][0] + d + mw <= img.width:
+                x = filled[-1][0][0] + d
+                filled.append(([x, r["y0"], x + mw, r["y1"]], False))
+            spots = {base + i: v for i, v in enumerate(filled[:max(0, 5 - base)])}
+            base += len(spots)
+            order = sorted(spots.items(), key=lambda kv: kv[1][0][0])
+            for i, (k, (m, found)) in enumerate(order):
+                nxt = order[i + 1][1][0][0] if i + 1 < len(order) else img.width
+                take = []
+                for it in list(items):
+                    v = str(it["val"]).strip()
+                    if it["kind"] != "text" or v in CHOICE_MARKS or HANGUL_RUN.search(v):
+                        continue
+                    t = it["box"]; cy = (t[1] + t[3]) / 2
+                    if not m[1] - 0.6 * lh <= cy <= m[3] + 0.6 * lh:
+                        continue
+                    if not found and abs(t[0] - m[0]) < 0.5 * mw and (
+                            t[2] <= m[2] + 0.3 * mw or (v == str(k + 1) and t[2] - t[0] < 1.5 * mw)):
+                        # 못 찾은 번호 자리에 딱 맞는 조각: 번호('④'→'4', '③'→'3)')를 읽은 것
+                        items.remove(it)
+                        items.append({"box": list(t), "kind": "text", "val": CHOICE_MARKS[k]})
+                        found = True
+                        continue
+                    cx = (t[0] + t[2]) / 2
+                    # 짐작한 번호 자리는 조금 어긋날 수 있어 번호 가운데부터 봄
+                    if not ((m[2] - 0.2 * mw if found else m[0] + 0.5 * mw) <= cx < nxt - 0.2 * mw) or not re.search(r"[0-9A-Za-zπ√|/−-]", v):
+                        continue
+                    if any(_inter(t, b) > 0.3 * _area(t) for b in maths):  # 이미 수식 상자가 덮은 자리
+                        continue
+                    take.append(it)
+                # 번호 바로 뒤에서 시작해 빈칸 없이 이어진 조각만
+                take.sort(key=lambda it: it["box"][0])
+                x, lim = m[2], 2.5 * lh
+                for j, it in enumerate(take):
+                    if it["box"][0] - x > lim:
+                        take = take[:j]
+                        break
+                    x, lim = max(x, it["box"][2]), 1.2 * lh
+                # 한 줄짜리 수 하나('12', '-3', '0.5')는 글로 둠: unify_choices 가 수식으로 바꿈 (수식 인식기는 '~ 2' 처럼 읽기도 함)
+                if len(take) == 1 and re.fullmatch(r"[-−]?\d+(\.\d+)?", str(take[0]["val"]).strip()) \
+                        and take[0]["box"][3] - take[0]["box"][1] < 1.3 * lh:
+                    continue
+                if not take:
+                    # 값을 글자 인식이 아예 놓친 경우('③ 0' 의 0): 번호 뒤 ~ 다음 번호 앞에 아무것도 덮지 않은 잉크가 있으면 수식으로
+                    if found:
+                        ib = _ink_box(self._gray, [m[2] + 0.2 * mw, m[1] - 0.3 * lh, nxt - 0.3 * mw, m[3] + 0.3 * lh], pad=1)
+                        if ib and ib[2] - ib[0] > 0.2 * mw and not any(
+                                _inter(ib, it["box"]) > 0.2 * _area(ib) for it in items) and not any(
+                                _inter(ib, b) > 0.2 * _area(ib) for b in maths):
+                            ib = self._grow_rows(ib, m[1] - 0.8 * lh, m[3] + 0.8 * lh, lh)
+                            h = ib[3] - ib[1]
+                            out.append([max(0, ib[0] - 2), max(0, ib[1] - 0.1 * h), min(img.width, ib[2] + 2), min(img.height, ib[3] + 0.1 * h)])
+                    continue
+                for it in take:
+                    items.remove(it)
+                t = [min(it["box"][0] for it in take), min(it["box"][1] for it in take),
+                     max(it["box"][2] for it in take), max(it["box"][3] for it in take)]
+                if not found:  # 짐작한 번호 자리: 글 조각이 번호 동그라미까지 덮었으면 동그라미 뒤부터 (번호는 따로 넣음)
+                    runs = _ink_runs(self._gray, [m[0] - 0.5 * mw, t[1], t[2], t[3]])
+                    if runs and abs(runs[0][0] - m[0]) < 0.6 * mw and 0.6 * mw <= runs[0][1] - runs[0][0] <= 1.4 * mw \
+                            and runs[0][1] < t[2] - 0.2 * mw:
+                        a0, a1 = runs[0]
+                        items.append({"box": [a0, m[1], a1, m[3]], "kind": "text", "val": CHOICE_MARKS[k]})
+                        t[0] = max(t[0], a1 + 1)
+                # 글자 상자가 분수의 한 줄만 덮는 일이 있어 위아래 잉크까지 (번호 줄 높이 ± 0.8줄 안)
+                t = self._grow_rows(t, m[1] - 0.8 * lh, m[3] + 0.8 * lh, lh)
+                h = t[3] - t[1]
+                out.append([max(0, t[0] - 2), max(0, t[1] - 0.1 * h), min(img.width, t[2] + 2), min(img.height, t[3] + 0.1 * h)])
+        return out
+
     def _trim_tall(self, img, b, cw, ws=()):
         """키 큰 수식(시그마, 분수 등) 끝에 한글이 걸쳐 있으면, 그 글자 높이의 띠만 보고 끝을 자른다.
         (_trim_edges 는 박스 전체 높이로 글자를 읽어서 키 큰 박스에서는 한글을 못 읽음)
@@ -990,6 +1128,8 @@ class PassageReader:
             boxes += self._overbar_words(img, items, cw, lh)
         except Exception:  # noqa: BLE001
             pass
+        # 선지 줄(①~⑤ 가 둘 이상인 줄)의 선지 값은 수식 우선: 한글이 없는 글 조각('2|3π', '−π', '1|4')은 수식으로 다시 읽음
+        boxes += self._choice_math(img, items, choice_items, lh, boxes + comp_boxes)
         # 잘라 낸 글자가 혼자 떨어져 있으면(줄 끝의 '이' 등) 글자 검출이 놓치는 일이 있다: 그 자리를 덮는 글자가 없으면 넣어 줌
         for g, ch in self._trimmed:
             gw = g[2] - g[0]
