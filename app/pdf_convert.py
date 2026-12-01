@@ -380,10 +380,9 @@ def build(jobs, results, page_info, ems, dpi, out_path, fmt=None):
                 it["col_break"] = True
             elif res["break_each"] == "page" and not first:
                 it["col_break"], it["page_break"] = False, True
-            if res["problem_gap_pt"] is not None:
-                it["space_pt"] = 0 if first or it["col_break"] or it.get("page_break") else res["problem_gap_pt"]
-            elif not res["keep_col_breaks"] and col_break:
-                it["space_pt"] = 0 if first else 2 * body_pt  # 원본 단 첫 문제 자리: 이어 쓰므로 보통 간격
+            # 문제 사이 간격은 서식의 줄 수로 (원본 간격은 풀이 자리라 들쭉날쭉). 단·쪽 첫 문제는 위를 비우지 않음
+            it["space_pt"] = 0 if first or it["col_break"] or it.get("page_break") else res["problem_gap_pt"]
+            it["keep"] = True  # 문제가 단·쪽 끝에서 잘리면 문제 전체를 다음 단·쪽으로
             items.append(it)
         prev_key, prev_bottom = key, box[3]
 

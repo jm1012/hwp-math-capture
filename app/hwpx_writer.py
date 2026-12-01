@@ -6,7 +6,7 @@ J PC 한글 2020(11.0.0.1623)에서 확인 (2026-11-23): 2단·구분선, 단 �
 문서 구조 (convert 가 만듦):
   items = [{"paras": [[("text", "글자"), ("eq", 한글 수식 스크립트), ("pic", (PNG, 가로, 세로 HWPUNIT, 픽셀 가로, 세로))], …],
              조건 상자는 [("box", "begin")] … [("box", "end")] 문단 사이 (네 면 문단 테두리로 그림)
-            "col_break": 이 문제 앞에서 단 나누기, "space_pt": 앞 여백(pt)}, …]
+            "col_break": 이 문제 앞에서 단 나누기, "space_pt": 앞 여백(pt), "keep": 문제를 한 덩어리로 (끝에서 잘리면 통째로 다음 단·쪽)}, …]
 """
 from __future__ import annotations
 
@@ -169,12 +169,15 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
     n = {"eq": 0, "pic": 0, "par": 0, "box": 0}
     st = {"body_cp": None, "first": True}
 
+    made = []  # 만든 문단 차례 (문제 한 덩어리 묶기용)
+
     def new_par():
         # 문단 모양은 늘 기본(0번)에서 시작: add_paragraph 는 앞 문단의 모양(여백·가운데 정렬)을 물려받음
         p = d.add_paragraph("", include_run=False, para_pr_id_ref=base_pp, inherit_style=False) \
             if not st["first"] else d.paragraphs[0]
         st["first"] = False
         n["par"] += 1
+        made.append(p)
         return p
 
     def emit(p, segs):
@@ -213,6 +216,7 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
             _add_notice(d, last_p, it, body_pt)
             continue
         paras = it["paras"] or [[("text", "")]]
+        n0 = len(made)
         for pi, segs in enumerate(paras):
             if len(segs) == 1 and segs[0][0] == "box":  # 조건 상자 시작·끝: 테두리 안 빈 문단 (원본처럼 위·아래 여백)
                 if segs[0][1] == "begin" and st.get("box") or segs[0][1] == "end" and not st.get("box"):
@@ -260,6 +264,11 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
             _box_format(d, p, body_pt, "edge")
             st["box"] = False
             st["after_box"] = True
+        if it.get("keep"):  # 문제 한 덩어리: 단·쪽 끝에서 잘리면 통째로 다음 단·쪽으로 (한글 '다음 문단과 함께', '문단 보호')
+            for q in made[n0:]:
+                q.keep_lines = True
+            for q in made[n0:-1]:
+                q.keep_with_next = True
     buf = io.BytesIO()
     d.save(buf)
     with open(path, "wb") as f:
