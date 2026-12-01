@@ -11,6 +11,7 @@ let cur = null;       // 지금 보는 문제 (problem 결과)
 let cand = null;      // 다시 읽은 후보
 let busy = false;
 let rr = null;        // 다시 읽는 중: { k, t0, f, text, what, timer }
+let showRegions = (() => { try { return localStorage.getItem('showRegions') === '1'; } catch { return false; } })(); // AI 영역 보기
 
 function bar(el, frac) { el.hidden = false; el.firstElementChild.style.width = `${Math.round(Math.max(0, Math.min(1, frac)) * 100)}%`; }
 function mb(n) { return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + 'KB' : (n / 1048576).toFixed(0) + 'MB'; }
@@ -151,6 +152,7 @@ $('btn-convert').onclick = async () => {
   stopAll = false;
   $('btn-cancel').hidden = false;
   const opts = { pages: $('opt-pages').value.trim(), figures: $('opt-figures').checked, letters_unify: $('opt-letters').checked };
+  if (!fmtIsDefault(fmt)) opts.fmt = fmt;
   const tAll = performance.now();
   for (const [n, j] of todo.entries()) {
     if (stopAll) break;
@@ -311,27 +313,58 @@ function reasonNode(flags, showNone) {
   return p;
 }
 
-// 원본 문제 그림 + 읽지 않은 곳(빨간 상자)
+// 원본 문제 그림 + 읽지 않은 곳(빨간 상자). AI 영역 보기를 켜면 수식·글·그림 영역도 겹쳐 보임
+const REG_CLASS = { math: 'reg-math', words: 'reg-text', text: 'reg-text', image: 'reg-image' };
 function cropNode(png, regions) {
   const box = document.createElement('div');
   box.className = 'cropbox';
   const img = new Image();
   img.className = 'crop'; img.alt = '원본 문제 그림';
   img.onload = () => {
-    for (const r of regions || []) {
-      if (r.kind !== 'unread') continue;
+    const W = img.naturalWidth, H = img.naturalHeight;
+    const put = (r, cls, pad, title) => {
       const d = document.createElement('div');
-      d.className = 'unread';
-      d.title = '읽지 않은 곳';
-      const [x0, y0, x1, y1] = r.box, W = img.naturalWidth, H = img.naturalHeight;
-      Object.assign(d.style, { left: `calc(${(x0 / W) * 100}% - 3px)`, top: `calc(${(y0 / H) * 100}% - 3px)`,
-        width: `calc(${((x1 - x0) / W) * 100}% + 6px)`, height: `calc(${((y1 - y0) / H) * 100}% + 6px)` });
+      d.className = cls;
+      if (title) d.title = title;
+      const [x0, y0, x1, y1] = r.box;
+      Object.assign(d.style, { left: `calc(${(x0 / W) * 100}% - ${pad}px)`, top: `calc(${(y0 / H) * 100}% - ${pad}px)`,
+        width: `calc(${((x1 - x0) / W) * 100}% + ${2 * pad}px)`, height: `calc(${((y1 - y0) / H) * 100}% + ${2 * pad}px)` });
       box.appendChild(d);
+    };
+    if (showRegions) {
+      const order = { words: 0, text: 0, image: 1, math: 2 };
+      for (const r of (regions || []).filter((r) => r.kind in order).sort((a, b) => order[a.kind] - order[b.kind])) {
+        put(r, 'reg ' + REG_CLASS[r.kind], 0, '');
+      }
     }
+    for (const r of regions || []) if (r.kind === 'unread') put(r, 'unread', 3, '읽지 않은 곳');
   };
   img.src = 'data:image/png;base64,' + png;
   box.appendChild(img);
   return box;
+}
+
+// 원본 제목 줄: [AI 영역 보기] 켜기/끄기 + 색 설명
+function regionToggle() {
+  const wrap = document.createElement('span');
+  wrap.className = 'regtoggle';
+  const lab = document.createElement('label');
+  const cb = document.createElement('input');
+  cb.type = 'checkbox'; cb.checked = showRegions;
+  cb.onchange = () => {
+    showRegions = cb.checked;
+    try { localStorage.setItem('showRegions', showRegions ? '1' : '0'); } catch { /* 저장 못 해도 이번엔 적용 */ }
+    renderMain();
+  };
+  lab.append(cb, ' AI 영역 보기');
+  wrap.appendChild(lab);
+  if (showRegions) {
+    const lg = document.createElement('span');
+    lg.className = 'legend';
+    lg.innerHTML = '<i class="reg-math"></i>수식 <i class="reg-text"></i>글 <i class="reg-image"></i>그림 <i class="unread-key"></i>읽지 않은 곳';
+    wrap.appendChild(lg);
+  }
+  return wrap;
 }
 
 // 다시 읽는 중 표시
@@ -360,6 +393,7 @@ function renderMain() {
   const a = document.createElement('div');
   a.className = 'pane';
   a.innerHTML = `<h3>원본 · ${cur.label}</h3>`;
+  a.querySelector('h3').appendChild(regionToggle());
   if (cur.crop) a.appendChild(cropNode(cur.crop, cur.regions));
   const b = document.createElement('div');
   b.className = 'pane';
@@ -372,7 +406,6 @@ function renderMain() {
   const tools = document.createElement('div');
   tools.className = 'tools';
   const mk = (t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; x.disabled = busy; tools.appendChild(x); return x; };
-  mk('해상도 2배로 다시 읽기', () => reread({ scale: 2 }, '해상도 2배로 다시 읽은 결과'));
   mk('문제 영역 다시 잡기…', pickBox);
   mk('수식·글·그림 영역 나누기…', editRegions);
   m.appendChild(tools);
@@ -399,7 +432,7 @@ async function reread(opts, what) {
   if (!cur || busy) return;
   busy = true;
   const k = cur.k;
-  rr = { k, t0: performance.now(), f: 0, text: '준비하는 중', what: opts.scale > 1 ? '해상도 2배' : opts.box ? '새 문제 영역' : opts.regions ? '정한 영역대로' : '' };
+  rr = { k, t0: performance.now(), f: 0, text: '준비하는 중', what: opts.box ? '새 문제 영역' : opts.regions ? '정한 영역대로' : '' };
   eng.onProgress = (p) => { if (rr && p.what === 'reread') { rr.f = p.total ? p.done / p.total : 0; rr.text = p.text; updateRR(); } };
   rr.timer = setInterval(() => updateRR(), 250);
   if (cand) { eng.call('drop', { k: cand.k }); cand = null; }
@@ -435,7 +468,7 @@ async function accept() {
 $('btn-rebuild').onclick = async () => {
   if (busy) return;
   try {
-    const r = await eng.call('rebuild');
+    const r = await eng.call('rebuild', { fmt: fmtIsDefault(fmt) ? null : fmt });
     reviewJob.hwpx = { name: reviewJob.hwpx.name, bytes: r.hwpx };
     download(reviewJob.hwpx.name, r.hwpx);
     say($('rv-msg'), `다시 만들었습니다 (문단 ${r.counts.paragraphs || 0}개, 수식 ${r.counts.equations || 0}개). 내려받은 파일을 한글에서 여세요.`, 'ok');
@@ -538,7 +571,7 @@ function iou(a, b) {
 
 function editRegions() {
   if (!cur || busy) return;
-  const ai = (cur.regions || []).map((r) => ({ ...r }));
+  const ai = (cur.regions || []).filter((r) => r.kind !== 'words').map((r) => ({ ...r })); // 글 낱말 자리는 보기용
   openDialog({
     title: `수식·글·그림 영역 나누기 — ${cur.label}`,
     help: '종류를 고르고 드래그하면 새 영역. 점선(자동으로 나눈 영역)을 누르면 그 자리를 고른 종류로 정함. [지우기]를 고르고 실선을 누르면 지움. 정하지 않은 곳은 자동으로 읽습니다.',
@@ -591,6 +624,107 @@ function editRegions() {
     onOk: (regions) => reread({ regions }, '정한 영역대로 다시 읽은 결과'),
   });
 }
+
+// ---------------------------------------------------------------- 한글 서식 (app/hwp_format.py 와 같은 규칙)
+const MM = 72 / 25.4;
+const PAPERS = { A4: [210, 297], B4: [257, 364], A3: [297, 420] };
+const FMT_DEFAULT = { paper: 'orig', cols: 'orig', col_line: true, left_only: false, margins_mm: null,
+  col_gap_mm: null, body_pt: null, break_each: 'none', problem_gap_mm: null };
+// 원본 크기를 모를 때 미리보기 기준: A4 2단, 여백 15mm
+const FMT_AUTO = { page_w_pt: 210 * MM, page_h_pt: 297 * MM, margins_pt: [15 * MM, 15 * MM, 15 * MM, 15 * MM], cols: 2, col_gap_pt: 8 * MM, body_pt: 10 };
+const clampNum = (v, lo, hi) => { if (v === '' || v === null || v === undefined) return null; const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : null; };
+function fmtNormalize(f) {
+  const o = { ...FMT_DEFAULT, ...(f || {}) };
+  if (!['orig', ...Object.keys(PAPERS)].includes(o.paper)) o.paper = 'orig';
+  o.cols = [1, 2].includes(Number(o.cols)) ? Number(o.cols) : 'orig';
+  if (!['none', 'column', 'page'].includes(o.break_each)) o.break_each = 'none';
+  o.col_line = !!o.col_line; o.left_only = !!o.left_only;
+  if (o.margins_mm && typeof o.margins_mm === 'object') {
+    const m = {}; for (const k of ['left', 'right', 'top', 'bottom']) m[k] = clampNum(o.margins_mm[k], 0, 80);
+    o.margins_mm = Object.values(m).some((v) => v !== null) ? m : null;
+  } else o.margins_mm = null;
+  o.col_gap_mm = clampNum(o.col_gap_mm, 0, 60); o.body_pt = clampNum(o.body_pt, 6, 20); o.problem_gap_mm = clampNum(o.problem_gap_mm, 0, 200);
+  return o;
+}
+const fmtIsDefault = (f) => JSON.stringify(fmtNormalize(f)) === JSON.stringify(FMT_DEFAULT);
+function fmtSummary(f) {
+  f = fmtNormalize(f);
+  if (fmtIsDefault(f)) return '원본과 같게';
+  const out = [];
+  if (f.paper !== 'orig') out.push(f.paper);
+  if (f.cols !== 'orig') out.push(`${f.cols}단`);
+  if (f.left_only) out.push('왼쪽 단만');
+  if (!f.col_line) out.push('중앙선 없음');
+  if (f.margins_mm) out.push('여백 ' + ['top', 'bottom', 'left', 'right'].map((k) => f.margins_mm[k] === null ? '원본' : f.margins_mm[k]).join('/') + 'mm');
+  if (f.col_gap_mm !== null) out.push(`단 간격 ${f.col_gap_mm}mm`);
+  if (f.body_pt !== null) out.push(`글자 ${f.body_pt}pt`);
+  if (f.break_each === 'column') out.push('문제마다 새 단'); else if (f.break_each === 'page') out.push('문제마다 새 쪽');
+  if (f.problem_gap_mm !== null) out.push(`문제 간격 ${f.problem_gap_mm}mm`);
+  return out.join(', ');
+}
+function fmtResolve(f, a) {
+  f = fmtNormalize(f);
+  let w = a.page_w_pt, h = a.page_h_pt;
+  if (PAPERS[f.paper]) { let [pw, ph] = PAPERS[f.paper]; if (w > h) [pw, ph] = [ph, pw]; w = pw * MM; h = ph * MM; }
+  let [l, r, t, b] = a.margins_pt;
+  if (f.margins_mm) { const m = f.margins_mm; [l, r, t, b] = [['left', l], ['right', r], ['top', t], ['bottom', b]].map(([k, v]) => m[k] !== null ? m[k] * MM : v); }
+  const cols = f.cols === 'orig' ? a.cols : f.cols;
+  const minText = 40 * MM;
+  if (w - l - r < minText) { const k = Math.max(0, (w - minText) / Math.max(1e-6, l + r)); l *= k; r *= k; }
+  return { w, h, l, r, t, b, cols, left_only: f.left_only && cols === 2, col_line: f.col_line,
+    gap: f.col_gap_mm === null ? a.col_gap_pt : f.col_gap_mm * MM, body: f.body_pt === null ? a.body_pt : f.body_pt,
+    brk: f.break_each, pgap: f.problem_gap_mm === null ? null : f.problem_gap_mm * MM };
+}
+function fmtPreview(f) {
+  const R = fmtResolve(f, FMT_AUTO);
+  const n = R.left_only ? 2 : Math.max(1, R.cols);
+  const cw = (R.w - R.l - R.r - (n - 1) * R.gap) / n;
+  const boxes = [...Array(n).keys()].map((i) => [R.l + i * (cw + R.gap), R.t, R.l + i * (cw + R.gap) + cw, R.h - R.b]);
+  const text = R.left_only ? boxes.slice(0, 1) : boxes, empty = R.left_only ? boxes.slice(1) : [];
+  const parts = [`<rect x="4" y="4" width="${R.w}" height="${R.h}" fill="#d0d7de"/>`, `<rect x="0" y="0" width="${R.w}" height="${R.h}" fill="#fff" stroke="#8c959f" stroke-width="${R.w / 300}"/>`];
+  for (const [x0, y0, x1, y1] of empty) {
+    parts.push(`<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="none" stroke="#d0d7de" stroke-dasharray="6 6" stroke-width="${R.w / 300}"/>`);
+    parts.push(`<text x="${(x0 + x1) / 2}" y="${(y0 + y1) / 2}" text-anchor="middle" font-size="${R.w / 25}" fill="#8c959f">풀이 공간</text>`);
+  }
+  const lh = Math.max(4, R.body * 1.6), gap = R.pgap === null ? 2 * R.body : R.pgap;
+  let num = 1;
+  for (const [x0, y0, x1, y1] of text) {
+    let yy = y0;
+    for (let k = 0; yy + 4 * lh <= y1 && k < 8; k++) { // 문제 하나 = 번호 + 글 네 줄
+      parts.push(`<text x="${x0}" y="${yy + R.body}" font-size="${R.body * 1.2}" fill="#1f6feb">${num}.</text>`);
+      for (let q = 0; q < 4; q++) parts.push(`<rect x="${x0 + R.body * 2}" y="${yy + 2 + q * lh}" width="${Math.max(1, (x1 - x0 - R.body * 2) * (q === 3 ? 0.6 : 1))}" height="${lh * 0.45}" fill="#c9d1d9"/>`);
+      yy += 4 * lh + gap; num++;
+      if (R.brk !== 'none') break; // 문제마다 새 단/쪽: 단에 한 문제
+    }
+    if (R.brk === 'page') break;
+  }
+  if (n > 1 && R.col_line) for (let i = 0; i < n - 1; i++) { const x = R.l + (i + 1) * cw + (i + 0.5) * R.gap; parts.push(`<line x1="${x}" y1="${R.t}" x2="${x}" y2="${R.h - R.b}" stroke="#57606a" stroke-width="${R.w / 400}"/>`); }
+  const svg = $('fmt-svg');
+  svg.setAttribute('viewBox', `-6 -6 ${R.w + 16} ${R.h + 16}`);
+  svg.innerHTML = parts.join('');
+  const mm = (v) => Math.round(v / MM);
+  $('fmt-info').textContent = `종이 ${mm(R.w)}×${mm(R.h)}mm · 여백 위 ${mm(R.t)} 아래 ${mm(R.b)} 왼쪽 ${mm(R.l)} 오른쪽 ${mm(R.r)}mm · 글자 ${R.body}pt (원본 크기를 모를 때는 A4 2단 기준으로 그림)`;
+}
+let fmt = (() => { try { return fmtNormalize(JSON.parse(localStorageGet('fmt') || 'null')); } catch { return fmtNormalize(null); } })();
+const FMT_IN = { mt: 'top', mb: 'bottom', ml: 'left', mr: 'right' };
+function fmtToForm() {
+  $('fmt-paper').value = fmt.paper; $('fmt-cols').value = String(fmt.cols); $('fmt-line').checked = fmt.col_line; $('fmt-left').checked = fmt.left_only;
+  for (const [id, k] of Object.entries(FMT_IN)) $('fmt-' + id).value = fmt.margins_mm?.[k] ?? '';
+  $('fmt-gap').value = fmt.col_gap_mm ?? ''; $('fmt-body').value = fmt.body_pt ?? ''; $('fmt-break').value = fmt.break_each; $('fmt-pgap').value = fmt.problem_gap_mm ?? '';
+}
+function fmtFromForm() {
+  const m = {}; for (const [id, k] of Object.entries(FMT_IN)) m[k] = $('fmt-' + id).value;
+  fmt = fmtNormalize({ paper: $('fmt-paper').value, cols: $('fmt-cols').value, col_line: $('fmt-line').checked, left_only: $('fmt-left').checked,
+    margins_mm: m, col_gap_mm: $('fmt-gap').value, body_pt: $('fmt-body').value, break_each: $('fmt-break').value, problem_gap_mm: $('fmt-pgap').value });
+  localStorageSet('fmt', JSON.stringify(fmt));
+  fmtShow();
+}
+function fmtShow() { $('fmt-sum').textContent = fmtSummary(fmt); fmtPreview(fmt); }
+$('fmt').addEventListener('input', fmtFromForm);
+$('fmt').addEventListener('change', fmtFromForm);
+$('fmt-reset').onclick = () => { fmt = fmtNormalize(null); localStorageSet('fmt', JSON.stringify(fmt)); fmtToForm(); fmtShow(); };
+fmtToForm();
+fmtShow();
 
 // ---------------------------------------------------------------- 설정
 $('opt-ep').onchange = () => { localStorageSet('ep', $('opt-ep').value); say($('setup-msg'), '계산 장치는 페이지를 새로 고치면 바뀝니다.'); };

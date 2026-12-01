@@ -22,6 +22,24 @@ from latex_fix import (clean_latex, fix_choices, o_after_math, single_letters, s
 _TAIL_O = re.compile(r"^(.*\S)\s+(?:O|o|\\mathrm\s*\{\s*O\s*\}|\\circ)\s*$", re.S)
 
 HANGUL_RUN = re.compile(r"[가-힣ㄱ-ㅎ]+")
+_FIT_TAIL = ").],?!·:;'\""
+
+
+def _hangul_mid(sp) -> float:
+    """한글 자리(punct=True 꼴)에서 끝 문장부호(0.4칸씩)를 뺀 한글 부분의 가운데"""
+    t = sp[6]
+    nh = len("".join(HANGUL_RUN.findall(t)))
+    npun = len(t) - len(t.rstrip(_FIT_TAIL))
+    end = sp[0] + (sp[1] - sp[0]) * nh / max(1e-6, nh + 0.4 * npun) if nh else sp[1]
+    return (sp[0] + end) / 2
+
+
+def _fit_text(t: str) -> str:
+    """잘라 읽은 글에서 띄어쓰기와 끝 문장부호만 뗌 (앞에 붙은 ')' 나 숫자는 남겨 수식 조각이 든 것을 알아봄)"""
+    return re.sub(r"\s", "", t).rstrip(_FIT_TAIL)
+
+
+_HANGUL_TEXT = re.compile(r"[가-힣ㄱ-ㅎ]+[)\].,?!]*")
 
 
 def _area(b):
@@ -57,6 +75,47 @@ def _ink_box(gray, b, th=160, pad=2):
         return None
     return [max(0, x0) + xs.min() - pad, max(0, y0) + ys.min() - pad, max(0, x0) + xs.max() + pad + 1,
             max(0, y0) + ys.max() + pad + 1]
+
+
+def _ink_runs(gray, b, th=160):
+    """박스 안 잉크가 있는 세로 열 묶음 [(시작 x, 끝 x)] (끝은 포함 안 함). 빈 열이 글자 사이 경계"""
+    H, W = gray.shape
+    x0, x1 = max(0, int(b[0])), min(W, int(np.ceil(b[2])))
+    y0, y1 = max(0, int(b[1])), min(H, int(np.ceil(b[3])))
+    if x1 <= x0 or y1 <= y0:
+        return []
+    cols = (gray[y0:y1, x0:x1] < th).any(axis=0)
+    runs, start = [], None
+    for i, c in enumerate(list(cols) + [False]):
+        if c and start is None:
+            start = i
+        elif not c and start is not None:
+            runs.append((x0 + start, x0 + i)); start = None
+    return runs
+
+
+def _snap_span(sp, runs, cw):
+    """OCR 낱말 상자에서 짐작한 한글 자리(sp)를 실제 잉크 경계에 맞춘다.
+    자리에 대부분 든 잉크 묶음은 통째로 넣고, 걸치기만 한 묶음(옆 수식 글자)은 뺀다.
+    (짐작한 경계가 글자 가운데를 지나가면 '고' 조각이 수식에 들어가 ω 가 되는 등)"""
+    s0, s1 = sp[0], sp[1]
+    word0, word1 = (sp[4], sp[5]) if len(sp) >= 6 else (False, False)
+    if len(sp) >= 6 and not (word0 or word1):  # 낱말 가운데 한글: 두 끝 다 짐작이라 맞출 기준이 없음
+        return tuple(sp[:4])
+    n0, n1 = s0, s1
+    for a, c in runs:
+        if c <= s0 or a >= s1 or c - a > 1.5 * cw:  # 안 겹침, 또는 여러 글자가 붙은 큰 묶음(경계를 모름)
+            continue
+        inside = a >= s0 and c <= s1
+        # 글자 수로 짐작한 경계에 걸친 좁은 묶음(괄호, 1, |)은 수식 쪽. 낱말 상자 끝에 걸친 것은 그 낱말 글자('이' 의 ㅣ)
+        narrow_ok = c - a >= 0.4 * cw or (a < s0 and word0) or (c > s1 and word1)
+        if inside or (narrow_ok and min(c, s1) - max(a, s0) >= 0.5 * (c - a)):
+            n0, n1 = min(n0, a), max(n1, c)
+        elif a < s0:
+            n0 = max(n0, c)
+        else:
+            n1 = min(n1, a)
+    return (n0, n1) + tuple(sp[2:4]) if n1 > n0 else tuple(sp[:4])
 
 
 def _split_at_rules(boxes, gray, lh):
@@ -321,24 +380,65 @@ class PassageReader:
         return [f["box"] for i, f in enumerate(fs) if i not in drop]
 
     @staticmethod
-    def _hangul_spans(w, cw):
+    def _hangul_spans(w, cw, punct=False):
         v = w["val"]; x0, y0, x1, y1 = w["box"]
         if not HANGUL_RUN.search(v):
             return []
         if HANGUL_RUN.fullmatch(v) or re.fullmatch(r"[(\[<〈]\s*[가-힣]{1,2}\s*[)\]>〉]", v):
-            return [(x0, x1, y0, y1)]  # 한글 낱말, 조건 머리 "(가)" 는 괄호까지 글자
+            # 한글 낱말, 조건 머리 "(가)" 는 괄호까지 글자
+            return [(x0, x1, y0, y1, True, True, v) if punct else (x0, x1, y0, y1)]
         out = []
-        for m in HANGUL_RUN.finditer(v):
-            n = m.end() - m.start()
+        for m in (_HANGUL_TEXT if punct else HANGUL_RUN).finditer(v):  # punct: 한글 뒤 닫는 괄호·문장 부호도 글 ("(k는 상수)" 의 ')')
+            n = len(HANGUL_RUN.findall(m.group())[0]) if punct else m.end() - m.start()
+            n += 0.4 * (m.end() - m.start() - n)  # 괄호·쉼표는 한글보다 좁음
             if m.end() == len(v):
-                out.append((x1 - n * cw, x1, y0, y1))
+                sp = (x1 - n * cw, x1, y0, y1)
             elif m.start() == 0:
-                out.append((x0, x0 + n * cw, y0, y1))
+                sp = (x0, x0 + n * cw, y0, y1)
             else:
-                L = len(v); out.append((x0 + (x1 - x0) * m.start() / L, x0 + (x1 - x0) * m.end() / L, y0, y1))
+                L = len(v); sp = (x0 + (x1 - x0) * m.start() / L, x0 + (x1 - x0) * m.end() / L, y0, y1)
+            # punct: 끝이 낱말 상자 끝(믿을 만함)인지, 글자 수로 짐작한 곳인지도 붙임 (_snap_span 용)
+            out.append(sp + (m.start() == 0, m.end() == len(v), m.group()) if punct else sp)
         return out
 
-    def _trim_edges(self, img, b, cw, sides=(1, -1)):
+    def _fit_span(self, img, sp, runs, cw):
+        """낱말 한쪽 끝에 붙은 한글 자리(sp)의 다른 쪽 끝은 글자 수 × 한 칸으로 짐작한 것이라 어긋나기 쉽다
+        ('sinθ+cosθ의' 의 θ 까지 한글 자리로 잡음). 짐작한 곳 근처의 빈 열마다 잘라 그 한글로 읽히는지 보고,
+        읽히는 것 중 가장 좁게 자른 곳을 쓴다. 마땅한 곳이 없으면 잉크 경계에 맞추기만 (_snap_span)."""
+        snapped = _snap_span(sp, runs, cw)
+        if len(sp) < 7 or sp[4] == sp[5]:
+            return snapped, False
+        want = "".join(HANGUL_RUN.findall(sp[6]))
+        g = self._gray if getattr(self, "_gray", None) is not None else np.asarray(img.convert("L"))
+        right = sp[5]  # 낱말 오른쪽 끝에 붙은 한글 → 왼쪽 끝을 찾음
+        e = sp[0] if right else sp[1]
+        if right:
+            cands = sorted({a for a, _ in runs if abs(a - e) <= 0.7 * cw and a < sp[1] - 0.3 * cw})
+        else:
+            cands = sorted({c for _, c in runs if abs(c - e) <= 0.7 * cw and c > sp[0] + 0.3 * cw})
+        best = None
+        for x in cands:
+            # 낱말 상자 끝이 글자 끝보다 조금 짧은 일이 있어 0.3칸 더 봄
+            part = _ink_box(g, [x, sp[2], sp[1] + 0.3 * cw, sp[3]] if right else [sp[0] - 0.3 * cw, sp[2], x, sp[3]], pad=1)
+            if part is None:
+                continue
+            # 가로는 잉크에 거의 붙여(옆 글자가 안 들게), 세로는 낱말 높이 그대로 (위아래를 딱 붙이면 '의' 를 'O' 로 읽음)
+            t, sc = self._rec_one(img, [part[0] - 2, sp[2], part[2] + 2, sp[3]])
+            w = part[2] - part[0]
+            _dbg("fit_span", sp[:2], want, x, part, t, sc)
+            # 한글 말고 다른 글자(숫자·영문)까지 읽히면 수식 일부가 들어간 것 ('b에' 를 '6에' 로) → 안 씀
+            if sc > 0.7 and _fit_text(t) == want and (best is None or w < best[0]):
+                best = (w, x)
+        if best is None:
+            return snapped, False
+        x = best[1]
+        if right:
+            prev = max((c for _, c in runs if c <= x), default=x)
+            return ((prev + x) / 2, snapped[1]) + tuple(sp[2:4]), True
+        nxt = min((a for a, _ in runs if a >= x), default=x)
+        return (snapped[0], (x + nxt) / 2) + tuple(sp[2:4]), True
+
+    def _trim_edges(self, img, b, cw, sides=(1, -1), rows=None):
         """수식 박스 끝에 한글 글자(의, 이, 인 …)가 붙어 있거나 걸쳐 있으면 잘라낸다.
         박스 끝이 글자 중간에 걸친 경우를 위해 창을 조금씩 밖으로 밀어 가며 읽는다."""
         b = list(b)
@@ -368,14 +468,106 @@ class PassageReader:
                 if best is None:
                     break
                 seg = best[1]
+                cut = self._glyph_cut(img, b, seg, side, cw, best[2], rows) if g is not None else None
                 if side == 1:
-                    b[2] = seg[2] - cw
+                    b[2] = cut if cut is not None else seg[2] - cw
                     glyph = [b[2], b[1], seg[2], b[3]]
                 else:
-                    b[0] = seg[0] + cw
+                    b[0] = cut if cut is not None else seg[0] + cw
                     glyph = [seg[0], b[1], b[0], b[3]]
                 self._trimmed.append((glyph, best[2]))
         return b
+
+    def _glyph_cut(self, img, b, seg, side, cw, ch, rows=None):
+        """_trim_edges 가 끝에서 찾은 한글 글자(ch)와 수식 사이를 자를 곳: 글자 폭을 한 칸(cw)으로 짐작하면
+        바로 옆 수식 글자(A^C 의 C 등)까지 잘리므로, 짐작한 곳 근처의 빈 열(잉크 묶음 경계)마다 잘라 보고
+        잘라 낸 쪽이 그 글자 하나로 가장 잘 읽히는 곳을 고른다. 마땅한 곳이 없으면 None (예전처럼 한 칸)"""
+        g = self._gray
+        e = seg[2] - cw if side == 1 else seg[0] + cw
+        # 빈 열은 수식 전체 높이에서 봄 (키 큰 수식의 띠만 볼 때 위첨자 '−3' 을 자르지 않게)
+        r0, r1 = rows if rows else (b[1], b[3])
+        runs = _ink_runs(g, [min(b[0], seg[0]), r0, max(b[2], seg[2]), r1])
+        if side == 1:
+            cands = [a for a, _ in runs if abs(a - e) <= 0.6 * cw and a > b[0] + 0.3 * cw]
+        else:
+            cands = [c for _, c in runs if abs(c - e) <= 0.6 * cw and c < b[2] - 0.3 * cw]
+        best = None
+        for x in cands:
+            part = _ink_box(g, [x, b[1], seg[2], b[3]] if side == 1 else [seg[0], b[1], x, b[3]], pad=1)
+            if part is None or not (0.5 * cw <= part[2] - part[0] <= 1.4 * cw):
+                continue
+            t, sc = self._rec_one(img, part)
+            # 넓이는 수식 전체 높이로 잼 (띠 위의 위첨자까지 잘라 낸 쪽에 들면 더 넓음)
+            full = _ink_box(g, [x, r0, seg[2], r1] if side == 1 else [seg[0], r0, x, r1], pad=1) or part
+            w = full[2] - full[0]
+            # 그 글자로 읽히는 것 중 가장 좁게 자른 것 (옆 괄호 '{' 등을 붙여도 같은 글자로 읽히므로)
+            if t == ch and sc > 0.7 and (best is None or w < best[0]):
+                best = (w, x)
+        if best is None:
+            return None
+        # 경계 빈 열의 가운데에서 자름
+        x = best[1]
+        if side == 1:
+            prev = max((c for _, c in runs if c <= x), default=x)
+            return (prev + x) / 2
+        nxt = min((a for a, _ in runs if a >= x), default=x)
+        return (x + nxt) / 2
+
+    def _overbar_words(self, img, items, cw, lh):
+        """영문자가 든 글자 낱말 위에 빈 줄을 두고 떠 있는 가로획(벡터 화살표, 선분 윗줄)이 있으면
+        그 획 아래 부분을 수식 상자로 돌려준다 (items 에서는 그 부분을 빼고, 남은 양옆은 다시 읽어 글로).
+        한글 낱말에는 글자 둘 이상 폭으로 떠 있는 획이 없음."""
+        g = self._gray; H, W = g.shape
+        out = []
+        for it in [it for it in items if it["kind"] == "text" and re.search(r"[A-Za-z]", str(it["val"]))]:
+            x0, y0, x1, y1 = (int(round(v)) for v in it["box"])
+            a = g[max(0, y0):min(H, y1), max(0, x0):min(W, x1)] < 160
+            if a.shape[0] < 4:
+                continue
+            # 위쪽 40% 안에서 한 칸(cw) 넘게 이어진 가로획 찾기
+            stroke = None
+            for r in range(int(0.4 * a.shape[0])):
+                row = np.concatenate([[False], a[r], [False]]).astype(np.int8)
+                d = np.diff(row); st, en = np.nonzero(d == 1)[0], np.nonzero(d == -1)[0]
+                if len(st):
+                    k = int(np.argmax(en - st))
+                    if en[k] - st[k] >= 1.0 * cw:
+                        stroke = (r, st[k], en[k]); break
+            if stroke is None:
+                continue
+            r, sa, sb = stroke
+            m = max(1, int(0.15 * (sb - sa)))
+            inner = a[:, sa + m:sb - m]
+            # 획 아래에 빈 줄(2줄 이상)이 있고 그 아래에 글자가 있어야 '떠 있는' 획
+            filled = inner[r:].any(axis=1)
+            k = 0
+            while k < len(filled) and filled[k]:
+                k += 1
+            gap = 0
+            while k + gap < len(filled) and not filled[k + gap]:
+                gap += 1
+            if k > 0.3 * lh or gap < 2 or k + gap >= len(filled):
+                continue
+            xs = np.array([sa, sb - 1])
+            bx0, bx1 = x0 + xs[0], x0 + xs[-1] + 1
+            # 획 양옆에 붙은 절댓값 세로줄 |…| 도 수식에 넣음
+            for ra, rc in _ink_runs(g, [x0, y0, x1, y1]):
+                tall = _ink_box(g, [ra, y0, rc, y1], pad=0)
+                if tall and rc - ra < 0.25 * cw and tall[3] - tall[1] > 0.8 * lh and \
+                        (0 <= bx0 - rc < 0.5 * cw or 0 <= ra - bx1 < 0.5 * cw):
+                    bx0, bx1 = min(bx0, ra), max(bx1, rc)
+            mb = _ink_box(g, [bx0 - 1, y0, bx1 + 1, y1])
+            if mb is None:
+                continue
+            items.remove(it)
+            out.append(mb)
+            for side in ([x0, y0, bx0 - 1, y1], [bx1 + 1, y0, x1, y1]):
+                t = _ink_box(g, side, pad=1)
+                if t and t[2] - t[0] > 0.3 * cw:
+                    v, sc = self._rec_one(img, t)
+                    if v and sc > 0.5:
+                        items.append({"box": t, "kind": "text", "val": v})
+        return out
 
     def _trim_tall(self, img, b, cw, ws=()):
         """키 큰 수식(시그마, 분수 등) 끝에 한글이 걸쳐 있으면, 그 글자 높이의 띠만 보고 끝을 자른다.
@@ -401,7 +593,7 @@ class PassageReader:
             r0, r1 = max(runs, key=lambda r: r[1] - r[0])
             if not (0.6 * cw <= r1 - r0 + 1 <= 1.7 * cw):
                 continue
-            band = self._trim_edges(img, [b[0], y0 + r0 - 2, b[2], y0 + r1 + 3], cw, sides=(side,))
+            band = self._trim_edges(img, [b[0], y0 + r0 - 2, b[2], y0 + r1 + 3], cw, sides=(side,), rows=(y0, y1))
             if side == 1:
                 b[2] = min(b[2], band[2])
             else:
@@ -620,7 +812,8 @@ class PassageReader:
         regions: 사용자가 정한 영역 [{"box": [x0, y0, x1, y1] (img 픽셀), "kind": "math"|"text"|"image"}].
           image 는 그대로 그림으로, math 는 수식 인식기로만, text 는 글자 인식으로만 읽고 나머지는 자동.
         읽은 뒤 self.last_regions 에 자동으로 나눈 수식·그림 영역(img 픽셀)을 남긴다 (확인 창에 보여 줌).
-          아무 영역에도 안 든 잉크(읽지 않은 곳)는 kind "unread" 로 함께 남긴다.
+          아무 영역에도 안 든 잉크(읽지 않은 곳)는 kind "unread", 글로 읽은 낱말 자리는 kind "words" 로 함께 남긴다
+          (확인 창의 'AI 영역 보기'용. 영역 나누기 창에서는 쓰지 않음).
         progress(비율 0~1, 글): 진행 상황 알림 (확인 창의 '다시 읽는 중' 표시용, 없으면 안 알림)."""
         say = progress or (lambda f, t: None)
         say(0.02, "글자 위치 찾는 중")
@@ -732,11 +925,29 @@ class PassageReader:
                 else:
                     boxes += self._split_tall_at_hangul(b, ws, cw, gray0)
                 continue
-            spans = sorted(sp for w in ws for sp in self._hangul_spans(w, cw)
-                           if b[0] <= (sp[0] + sp[1]) / 2 <= b[2] and b[1] <= (sp[2] + sp[3]) / 2 <= b[3])
+            # 한글 자리가 박스와 반 글자 넘게 겹치면 (가운데가 박스 밖이어도: 박스 끝에 걸친 '이다.')
+            spans = sorted(sp for w in ws for sp in self._hangul_spans(w, cw, punct=True)
+                           if b[1] <= (sp[2] + sp[3]) / 2 <= b[3] and (
+                               b[0] <= (sp[0] + sp[1]) / 2 <= b[2]
+                               or (min(b[2], sp[1]) - max(b[0], sp[0]) >= 0.5 * cw
+                                   and ((sp[5] and sp[1] > b[2]) or (sp[4] and sp[0] < b[0])))
+                               # 낱말 가운데 한글: 끝 문장부호를 빼고 본 가운데 ('σ>0이다.Z가' 의 '.' 때문에 밀리지 않게)
+                               or (not (sp[4] or sp[5]) and b[0] <= _hangul_mid(sp) <= b[2])))
+            if spans:
+                runs = _ink_runs(gray0, b)
+                fitted = []
+                for sp in spans:
+                    f, ok = self._fit_span(img, sp, runs, cw)
+                    # 가운데가 박스 밖인 한글 자리는 잘라 읽어 한글임이 확인됐고 박스를 반 넘게 덮지 않을 때만
+                    # (분수 ½ 를 '늘' 로 읽은 '늘일', 'b에대하여' 의 b 까지 덮는 짐작은 버림)
+                    if not b[0] <= (sp[0] + sp[1]) / 2 <= b[2] and (
+                            (not ok and (sp[4] or sp[5])) or min(b[2], f[1]) - max(b[0], f[0]) > 0.5 * (b[2] - b[0])):
+                        continue
+                    fitted.append(f)
+                spans = sorted(fitted)
             x = b[0]
             for s0, s1, *_ in spans + [(b[2], b[2])]:
-                if s0 - x > 0.3 * h:
+                if s0 - x > 0.3 * h and (not spans or _ink_box(gray0, [x, b[1], s0, b[3]])):
                     piece = [x, b[1], s0, b[3]]
                     t = self._korean_piece(img, piece) if spans else None
                     if t:
@@ -774,6 +985,11 @@ class PassageReader:
                 items.remove(u)
             py = 0.1 * h
             boxes.append([max(0, t[0] - 2), max(0, t[1] - py), min(img.width, t[2] + 2), min(img.height, t[3] + py)])
+        # 수식 검출이 놓친 화살표·윗줄 얹힌 영문 (|AX→| 를 글자로 '|AX' 라 읽음): 그 자리를 수식으로 다시 읽음
+        try:
+            boxes += self._overbar_words(img, items, cw, lh)
+        except Exception:  # noqa: BLE001
+            pass
         # 잘라 낸 글자가 혼자 떨어져 있으면(줄 끝의 '이' 등) 글자 검출이 놓치는 일이 있다: 그 자리를 덮는 글자가 없으면 넣어 줌
         for g, ch in self._trimmed:
             gw = g[2] - g[0]
@@ -829,7 +1045,8 @@ class PassageReader:
         self.last_regions = [{"box": [float(v) / s for v in it["box"]], "kind": "math"} for it in items if it["kind"] == "math"] + \
             [{"box": [float(v) / s for v in f["box"]], "kind": "image"} for f in fig_items] + \
             [{"box": [float(v) / s for v in r["box"]], "kind": "text"} for r in ureg if r["kind"] == "text"] + \
-            [{"box": [float(v) / s for v in b], "kind": "unread"} for b in unread]
+            [{"box": [float(v) / s for v in b], "kind": "unread"} for b in unread] + \
+            [{"box": [float(v) / s for v in it["box"]], "kind": "words"} for it in items if it["kind"] == "text"]
 
         lines = [(cy, unify_choices(single_letters(o_after_math(zero_to_o(fix_choices(segs))))))
                  for cy, segs in merge_lines(items, with_y=True)]
@@ -1281,6 +1498,7 @@ def to_paragraphs(lines):
     """줄바꿈된 문장은 한 문단으로 합친다. 따로 쓴 수식, 보기, 번호로 시작하는 줄은 새 문단."""
     paras = []
     prev_alone = True
+    label_seen = False  # 앞에 "(가)" 로 시작하는 줄이 있었나
     for segs in lines:
         if not segs:
             continue
@@ -1298,8 +1516,13 @@ def to_paragraphs(lines):
             paras.append(list(segs)); prev_alone = True
             continue
         math_only = all(k == "math" or not v.strip() for k, v in segs)
-        start_new = (not paras or prev_alone or math_only or _NEW_PARA.match(_plain(segs) or "")
-                     or (paras and _ends_sentence(paras[-1])))
+        plain = _plain(segs) or ""
+        start_new = (not paras or prev_alone or math_only or _NEW_PARA.match(plain)
+                     or (paras and _ends_sentence(paras[-1]))
+                     # 조건 (가) 뒤 줄머리 "(4)" 등: OCR 이 (나) 를 잘못 읽은 것 → 새 문단 (fix_condition_labels 가 (나) 로 고침)
+                     or (label_seen and _LABEL_HEAD.match(plain) and segs[0][0] == "text"))
+        if re.match(r"\s*\(\s*가\s*\)", plain):
+            label_seen = True
         if start_new:
             paras.append(list(segs))
         else:

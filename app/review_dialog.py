@@ -3,7 +3,7 @@
 변환 뒤 남긴 작업 폴더(pdf_work)를 열어
   - 문제 목록에서 확인할 문제(⚠)를 고르고
   - 원본 문제 그림과 인식 결과를 나란히 보고
-  - 해상도를 두 배로 하거나 영역을 다시 잡아 다시 읽은 후보와 비교해
+  - 영역을 다시 잡거나 나눠 다시 읽은 후보와 비교해
   - 그 문제만 한글로 복사(Ctrl+V)하거나, 결과를 바꿔 한글 파일을 다시 저장한다.
 인식은 백그라운드 스레드에서 하고, 결과는 큐로 받아 tkinter 스레드에서 그린다.
 """
@@ -48,6 +48,7 @@ class ReviewDialog:
         tk.Checkbutton(top, text="확인할 문제(⚠)만 보기", variable=self.only, bg="white", font=F,
                        command=self._fill).pack(side="left")
         tk.Button(top, text="한글 파일 다시 저장", font=F, command=self._rebuild).pack(side="right")
+        tk.Button(top, text="한글 서식…", font=F, command=self._format).pack(side="right", padx=6)
         self.summary = tk.Label(top, text="", bg="white", font=FS, fg="#555")
         self.summary.pack(side="left", padx=12)
 
@@ -64,7 +65,20 @@ class ReviewDialog:
 
         right = tk.Frame(body, bg="white", padx=12)
         right.pack(side="left", fill="both", expand=True)
-        tk.Label(right, text="원본", font=("Malgun Gothic", 10, "bold"), bg="white", anchor="w").pack(fill="x")
+        head = tk.Frame(right, bg="white")
+        head.pack(fill="x")
+        tk.Label(head, text="원본", font=("Malgun Gothic", 10, "bold"), bg="white", anchor="w").pack(side="left")
+        # AI 가 나눈 영역(수식·글·그림)을 원본 위에 겹쳐 보기 (켜기/끄기, 다음에 열 때도 기억)
+        self.show_regs = tk.BooleanVar(value=bool(getattr(W, "SHOW_REGIONS", False)))
+        tk.Checkbutton(head, text="AI 영역 보기", variable=self.show_regs, font=FS, bg="white",
+                       command=self._toggle_regions).pack(side="left", padx=(12, 0))
+        self.legend = tk.Frame(head, bg="white")
+        for name, col in (("수식", KIND["math"][1]), ("글", KIND["text"][1]), ("그림", KIND["image"][1]),
+                          ("읽지 않은 곳", "#d1242f")):
+            tk.Label(self.legend, text="■", font=FS, bg="white", fg=col).pack(side="left", padx=(6, 0))
+            tk.Label(self.legend, text=name, font=FS, bg="white", fg="#555").pack(side="left")
+        if self.show_regs.get():
+            self.legend.pack(side="left", padx=(6, 0))
         self.canvas = tk.Canvas(right, bg="#f6f8fa", height=300, highlightthickness=1, highlightbackground="#ddd")
         self.canvas.pack(fill="x")
         self.canvas.bind("<Configure>", lambda e: self._draw_crop())
@@ -79,10 +93,8 @@ class ReviewDialog:
         bar.pack(fill="x", pady=(6, 0))
         self.btn_copy = tk.Button(bar, text="이 문제 한글로 복사", font=F, command=lambda: self._copy(False))
         self.btn_copy.pack(side="left")
-        self.btn_hi = tk.Button(bar, text="해상도 2배로 다시 읽기", font=F, command=lambda: self._reread(scale=2.0))
-        self.btn_hi.pack(side="left", padx=6)
         self.btn_box = tk.Button(bar, text="문제 영역 다시 잡기…", font=F, command=self._pick_box)
-        self.btn_box.pack(side="left")
+        self.btn_box.pack(side="left", padx=6)
         self.btn_reg = tk.Button(bar, text="수식·글·그림 영역 나누기…", font=F, command=self._edit_regions)
         self.btn_reg.pack(side="left", padx=6)
 
@@ -182,12 +194,27 @@ class ReviewDialog:
         s = min(cw / im.width, ch / im.height, 2.0)
         self._img = ImageTk.PhotoImage(im.resize((max(1, int(im.width * s)), max(1, int(im.height * s))), Image.LANCZOS))
         c.create_image(2, 2, image=self._img, anchor="nw")
-        # 읽지 않은 곳 (어느 영역에도 안 든 잉크): 빨간 상자
         regs = self.work.regions[self.k] if self.k is not None and self.k < len(self.work.regions) else []
+        if self.show_regs.get():  # AI 영역 보기: 수식 파랑, 글(낱말) 회색, 그림 초록
+            order = {"words": 0, "text": 0, "image": 1, "math": 2}
+            for r in sorted((r for r in regs if r.get("kind") in order), key=lambda r: order[r["kind"]]):
+                x0, y0, x1, y1 = r["box"]
+                col = KIND["text" if r["kind"] == "words" else r["kind"]][1]
+                c.create_rectangle(2 + x0 * s, 2 + y0 * s, 2 + x1 * s, 2 + y1 * s, outline=col,
+                                   width=2 if r["kind"] == "math" else 1)
+        # 읽지 않은 곳 (어느 영역에도 안 든 잉크): 빨간 상자 (늘 보임)
         for r in regs:
             if r.get("kind") == "unread":
                 x0, y0, x1, y1 = r["box"]
                 c.create_rectangle(2 + x0 * s - 3, 2 + y0 * s - 3, 2 + x1 * s + 3, 2 + y1 * s + 3, outline="#d1242f", width=2)
+
+    def _toggle_regions(self):
+        W.SHOW_REGIONS = self.show_regs.get()  # 창을 다시 열어도 그대로 (프로그램이 켜져 있는 동안)
+        if self.show_regs.get():
+            self.legend.pack(side="left", padx=(6, 0))
+        else:
+            self.legend.pack_forget()
+        self._draw_crop()
 
     @staticmethod
     def _set_text(t, s):
@@ -210,9 +237,9 @@ class ReviewDialog:
             self.say(f"원본 PDF 를 찾을 수 없습니다: {self.work.pdf}", "#d1242f")
             return
         k = self.k
-        what = what or ("해상도 2배로 다시 읽은 결과" if scale != 1 else "다시 읽은 결과")
+        what = what or "다시 읽은 결과"
         self.busy = True
-        for b in (self.btn_hi, self.btn_box, self.btn_reg):
+        for b in (self.btn_box, self.btn_reg):
             b.config(state="disabled")
         self._drop()
         self.prog = [k, time.time(), 0.0, "준비하는 중"]
@@ -255,7 +282,7 @@ class ReviewDialog:
                 self.prog = None
                 self.prog_frame.pack_forget()
                 self.win.config(cursor="")
-                for b in (self.btn_hi, self.btn_box, self.btn_reg):
+                for b in (self.btn_box, self.btn_reg):
                     b.config(state="normal")
                 if kind == "err":
                     self.say(val, "#d1242f")
@@ -345,6 +372,23 @@ class ReviewDialog:
             traceback.print_exc()
             self.say(f"복사하지 못했습니다: {e}", "#d1242f")
 
+    def _format(self):
+        from format_dialog import FormatDialog
+        try:
+            auto = W.layout_auto(self.work)
+        except Exception:  # noqa: BLE001
+            auto = None
+        FormatDialog(self.win, self.work.fmt, self._set_format, auto=auto, ok_text="이 서식으로 저장")
+
+    def _set_format(self, fmt):
+        import hwp_format
+        self.work.fmt = None if hwp_format.is_default(fmt) else fmt
+        try:
+            W.save(self.work)
+        except OSError:
+            pass
+        self._rebuild()
+
     def _rebuild(self):
         out = self.work.out
         if os.path.exists(out) and not messagebox.askyesno(
@@ -432,7 +476,7 @@ class RegionEditor:
 
     def __init__(self, parent, crop, title, ai_regions, user_regions, on_ok):
         self.on_ok = on_ok
-        self.ai = [dict(r) for r in ai_regions]
+        self.ai = [dict(r) for r in ai_regions if r.get("kind") != "words"]  # 글 낱말 자리는 보기용
         self.user = [dict(r) for r in user_regions]
         w = self.win = tk.Toplevel(parent)
         w.title(f"영역 나누기 — {title}")

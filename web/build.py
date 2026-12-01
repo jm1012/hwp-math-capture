@@ -35,7 +35,7 @@ PYODIDE_PKGS = ["numpy", "opencv-python", "pillow", "lxml", "shapely", "pyclippe
 # PyPI 의 순수 파이썬 패키지
 PYPI = ["rapidocr==3.10.0", "omegaconf==2.4.0", "colorlog==6.12.0", "python-hwpx==7.0.1"]
 # app 모듈 중 브라우저에 넣지 않는 것 (창·단축키·빌드·시험)
-APP_EXCLUDE = {"app", "hotkey", "overlay", "dropfiles", "pdf_dialog", "review_dialog", "build_exe", "check_deps",
+APP_EXCLUDE = {"app", "hotkey", "overlay", "dropfiles", "pdf_dialog", "review_dialog", "format_dialog", "build_exe", "check_deps",
                "paste_test", "smoke_test"}
 # 원문자 견본용 글꼴 (NanumGothic, OFL): koreanize-matplotlib 휠 속 파일에서 필요한 글자만 남김
 FONT_WHEEL = "koreanize-matplotlib==0.1.1"

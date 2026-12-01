@@ -304,7 +304,7 @@ class App:
             self._pdf.win.deiconify()
             self._pdf.win.lift()
         else:
-            self._pdf = PdfDialog(self.root, self.rec, self.cfg)
+            self._pdf = PdfDialog(self.root, self.rec, self.cfg, save_cfg=self._save_cfg)
         if files:
             self._pdf._dropped(files)
 
@@ -331,6 +331,10 @@ class App:
         self._dlg = HotkeyDialog(self.root, self.cfg[key], DEFAULT_CONFIG[key],
                                  lambda new: self._save_hotkey(mode, new),
                                  on_close=self.hotkeys[mode].resume, title=f"{name} 캡처 단축키 변경")
+
+    def _save_cfg(self):
+        with open(CONFIG_PATH, "w", encoding="utf-8") as f:
+            json.dump(self.cfg, f, ensure_ascii=False, indent=2)
 
     def _save_hotkey(self, mode: str, new: str):
         from hotkey import pretty

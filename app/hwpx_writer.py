@@ -137,8 +137,10 @@ def _box_format(d, p, body_pt, kind="body", text=""):
 
 def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_pt=(42, 42, 42, 42),
                cols: int = 2, col_gap_pt: float = 24, col_line: bool = True, body_pt: float = 10.0,
-               eq_font: str = "HYhwpEQ") -> dict:
-    """items 를 .hwpx 로 저장. margins_pt = (왼쪽, 오른쪽, 위, 아래). 결과: 개수 요약"""
+               eq_font: str = "HYhwpEQ", left_only: bool = False) -> dict:
+    """items 를 .hwpx 로 저장. margins_pt = (왼쪽, 오른쪽, 위, 아래). 결과: 개수 요약
+    left_only: 2단 자리 중 왼쪽 단에만 쓰고 오른쪽은 비움 (풀이 공간). 1단 + 오른쪽 여백을 넓혀 만들고,
+    가운데 선은 바탕쪽에 그음. item 의 "page_break" 는 그 문제 앞에서 쪽 나누기."""
     from hwpx import HwpxDocument
 
     d = HwpxDocument.new()
@@ -146,10 +148,18 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
     d.page.set_size(width=round(page_w_pt * PT), height=round(page_h_pt * PT),
                     orientation="NARROWLY" if landscape else "WIDELY")
     l, r, t, b = (round(v * PT) for v in margins_pt)
-    d.page.set_margins(left=l, right=r, top=t, bottom=b, header=0, footer=0)
+    if left_only:  # 오른쪽 단 자리를 여백으로
+        col_w = (page_w_pt * PT - l - r - col_gap_pt * PT) / 2
+        d.page.set_margins(left=l, right=round(r + col_w + col_gap_pt * PT), top=t, bottom=b, header=0, footer=0)
+        if col_line:
+            _master_lines(d, [l + col_w + 0.5 * col_gap_pt * PT], t, round(page_h_pt * PT) - b)
+        cols = 1
+    else:
+        d.page.set_margins(left=l, right=r, top=t, bottom=b, header=0, footer=0)
     if cols > 1:
         d.page.set_columns(cols, same_gap=round(col_gap_pt * PT))
-    col_w = (page_w_pt * PT - l - r - (cols - 1) * col_gap_pt * PT) / cols
+    if not left_only:
+        col_w = (page_w_pt * PT - l - r - (cols - 1) * col_gap_pt * PT) / cols
     if cols > 1 and col_line:
         # 단 구분선: 한글의 단 구분선은 그 쪽 글이 있는 높이까지만 그어짐 → 바탕쪽에 본문 위~아래 세로선
         _master_lines(d, [l + (i + 1) * col_w + (i + 0.5) * col_gap_pt * PT for i in range(cols - 1)],
@@ -211,6 +221,8 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
                 last_p = p
                 if pi == 0 and it.get("col_break"):
                     p.column_break = True
+                if pi == 0 and it.get("page_break"):
+                    p.page_break = True
                 p.add_run("", char_pr_id_ref=st["body_cp"])
                 _box_format(d, p, body_pt, "edge")
                 st["box"] = segs[0][1] == "begin"
@@ -227,6 +239,8 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
                 if pi == 0 and ri == 0:
                     if it.get("col_break"):
                         p.column_break = True
+                    if it.get("page_break"):
+                        p.page_break = True
                     if it.get("space_pt"):
                         p.spacing_before_pt = round(float(it["space_pt"]), 1)
                 if st.pop("after_box", False) and not st.get("box") and not (pi == 0 and ri == 0 and it.get("space_pt")):
