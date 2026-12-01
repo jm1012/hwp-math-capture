@@ -1,7 +1,7 @@
 """한글 서식 고르기 창 (PDF → 한글 변환, 문제 확인 창에서 다시 저장할 때)
 
-용지, 단 수, 중앙선, 왼쪽 단에만 쓰기(오른쪽은 풀이 공간), 여백, 단 간격, 글자 크기, 문제 배치·간격을 고르고
-오른쪽 미리보기에서 쪽 모양을 바로 본다. 빈 칸 = 원본 PDF 에서 잰 값.
+용지, 단 수, 중앙선, 왼쪽 단에만 쓰기(오른쪽은 풀이 공간), 여백, 단 간격, 글자 크기, 문제 배치·간격(줄)을 고르고
+오른쪽 미리보기에서 쪽 모양을 바로 본다. 칸마다 기본값이 들어 있음 (용지·단의 '원본과 같게' = 원본 PDF 를 따름).
 """
 from __future__ import annotations
 
@@ -55,13 +55,13 @@ class FormatDialog:
                        bg="white", command=self._draw).grid(row=3, column=1, columnspan=4, sticky="w")
 
         tk.Label(left, text="여백 (mm)", font=F, bg="white").grid(row=4, column=0, sticky="w", pady=(8, 3))
-        m = f["margins_mm"] or {}
+        m = f["margins_mm"]
         self.margin = {}
         for i, (k, name) in enumerate((("top", "위"), ("bottom", "아래"), ("left", "왼쪽"), ("right", "오른쪽"))):
             fr = tk.Frame(left, bg="white")
             fr.grid(row=4 + i // 2, column=1 + 2 * (i % 2), columnspan=2, sticky="w", pady=(8 if i < 2 else 3, 3))
             tk.Label(fr, text=name, font=FS, bg="white", width=5, anchor="e").pack(side="left")
-            v = tk.StringVar(value="" if m.get(k) is None else f"{m[k]:g}")
+            v = tk.StringVar(value=f"{m[k]:g}")
             e = tk.Entry(fr, textvariable=v, width=5, font=F)
             e.pack(side="left", padx=(2, 0))
             v.trace_add("write", lambda *a: self._draw())
@@ -71,7 +71,7 @@ class FormatDialog:
             tk.Label(left, text=label, font=F, bg="white").grid(row=row, column=0, sticky="w", pady=3)
             fr = tk.Frame(left, bg="white")
             fr.grid(row=row, column=1, columnspan=4, sticky="w")
-            v = tk.StringVar(value="" if val is None else f"{val:g}")
+            v = tk.StringVar(value=f"{val:g}")
             tk.Entry(fr, textvariable=v, width=6, font=F).pack(side="left")
             tk.Label(fr, text=unit, font=FS, bg="white", fg="#555").pack(side="left", padx=4)
             v.trace_add("write", lambda *a: self._draw())
@@ -80,8 +80,8 @@ class FormatDialog:
         self.gap = entry(6, "단 간격", f["col_gap_mm"], "mm")
         self.body = entry(7, "글자 크기", f["body_pt"], "pt")
         combo(8, "문제 배치", "break_each", BREAK_NAMES, f["break_each"])
-        self.pgap = entry(9, "문제 사이 간격", f["problem_gap_mm"], "mm")
-        tk.Label(left, text="빈 칸은 원본 PDF 에서 잰 값을 그대로 씁니다.", font=FS, bg="white", fg="#666").grid(
+        self.pgap = entry(9, "문제 사이 간격", f["problem_gap_lines"], "줄 (문제가 쪽 끝에서 잘리면 통째로 다음 쪽으로)")
+        tk.Label(left, text="용지·단의 '원본과 같게'는 원본 PDF 의 크기·단 수를 따릅니다.", font=FS, bg="white", fg="#666").grid(
             row=10, column=0, columnspan=5, sticky="w", pady=(8, 0))
 
         right = tk.Frame(w, bg="white")
@@ -95,7 +95,7 @@ class FormatDialog:
 
         bar = tk.Frame(w, bg="white")
         bar.grid(row=1, column=0, columnspan=2, sticky="e", pady=(12, 0))
-        tk.Button(bar, text="원본과 같게", font=F, command=self._reset).pack(side="left")
+        tk.Button(bar, text="기본값으로", font=F, command=self._reset).pack(side="left")
         tk.Button(bar, text="취소", font=F, width=8, command=w.destroy).pack(side="left", padx=6)
         tk.Button(bar, text=ok_text, font=F, width=10, command=self._ok).pack(side="left")
         self._draw()
@@ -117,7 +117,7 @@ class FormatDialog:
         return HF.normalize({"paper": pick("paper"), "cols": pick("cols"), "col_line": self.col_line.get(),
                              "left_only": self.left_only.get(), "margins_mm": m, "col_gap_mm": num(self.gap),
                              "body_pt": num(self.body), "break_each": pick("break_each"),
-                             "problem_gap_mm": num(self.pgap)})
+                             "problem_gap_lines": num(self.pgap)})
 
     def _draw(self):
         if not hasattr(self, "cv"):
@@ -138,7 +138,7 @@ class FormatDialog:
             c.create_rectangle(ox + x0 * s, oy + y0 * s, ox + x1 * s, oy + y1 * s, outline="#d0d7de", dash=(2, 2))
             c.create_text(ox + (x0 + x1) / 2 * s, oy + (y0 + y1) / 2 * s, text="풀이 공간", fill="#8c959f", font=FS)
         brk = f["break_each"]
-        gap = (f["problem_gap_mm"] * HF.MM if f["problem_gap_mm"] is not None else 2 * sh["body_pt"]) * s
+        gap = f["problem_gap_lines"] * HF.LINE * sh["body_pt"] * s
         num = 1
         for x0, y0, x1, y1 in sh["text"]:
             yy, n = oy + y0 * s, 0
@@ -163,12 +163,15 @@ class FormatDialog:
                               f"왼쪽 {l / HF.MM:.0f} 오른쪽 {r / HF.MM:.0f}mm · 글자 {sh['body_pt']:g}pt\n{HF.summary(f)}")
 
     def _reset(self):
+        d = HF.DEFAULT
         for key, (v, names) in self.vars.items():
-            v.set(names[0][1] if key != "break_each" else BREAK_NAMES[0][1])
-        self.col_line.set(True)
-        self.left_only.set(False)
-        for v in list(self.margin.values()) + [self.gap, self.body, self.pgap]:
-            v.set("")
+            v.set(dict(names)[d[key]])
+        self.col_line.set(d["col_line"])
+        self.left_only.set(d["left_only"])
+        for k, v in self.margin.items():
+            v.set(f"{d['margins_mm'][k]:g}")
+        for v, k in ((self.gap, "col_gap_mm"), (self.body, "body_pt"), (self.pgap, "problem_gap_lines")):
+            v.set(f"{d[k]:g}")
         self._draw()
 
     def _ok(self):

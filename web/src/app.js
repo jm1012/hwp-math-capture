@@ -272,11 +272,38 @@ async function select(k) {
   $('rv-list').querySelector('li.sel')?.scrollIntoView({ block: 'nearest' });
 }
 
+// 인자 하나를 받는 명령 뒤에 중괄호 없이 또 다른 명령이 오면 ('\overrightarrow \mathbf{DP}') KaTeX 가 못 읽으므로 묶어 줌.
+// 한글 수식으로 바꿀 때(latex2hwp)는 이 꼴도 읽으므로 화면 표시에만 씀.
+const ARG1_NAMES = 'overrightarrow|overleftarrow|overline|underline|widehat|widetilde|vec|hat|bar|tilde|dot|ddot|check|breve|acute|grave|mathring|sqrt|boldsymbol|bm|mathbf|mathrm|mathit|mathsf|mathtt|mathcal|mathbb|mathfrak|textrm|textbf|operatorname';
+const ARG1 = new RegExp(`\\\\(${ARG1_NAMES})\\s+(?=\\\\(?:${ARG1_NAMES})\\s*\\{)`, 'g');
+function groupEnd(s, i) { // s[i] === '{' 일 때 짝 '}' 다음 자리
+  for (let d = 0; i < s.length; i++) {
+    if (s[i] === '\\') { i++; continue; }
+    if (s[i] === '{') d++;
+    else if (s[i] === '}' && --d === 0) return i + 1;
+  }
+  return -1;
+}
+function katexFix(latex) {
+  let out = latex;
+  for (let guard = 0; guard < 20; guard++) {
+    ARG1.lastIndex = 0;
+    const m = ARG1.exec(out);
+    if (!m) break;
+    const a = m.index + m[0].length; // 안쪽 명령 시작
+    const cmd = /^\\[A-Za-z]+\s*/.exec(out.slice(a))[0];
+    const e = groupEnd(out, a + cmd.length);
+    if (e < 0) break;
+    out = out.slice(0, m.index) + `\\${m[1]}{${out.slice(a, e)}}` + out.slice(e);
+  }
+  return out;
+}
+
 function mathHtml(latex, hwp) {
   const span = document.createElement('span');
   span.className = 'm' + (hwp == null ? ' bad' : '');
   span.title = hwp == null ? '한글 수식으로 못 바꿈: ' + latex : '한글 수식: ' + hwp;
-  try { window.katex.render(latex, span, { throwOnError: false, strict: 'ignore' }); } catch (e) { span.textContent = latex; }
+  try { window.katex.render(katexFix(latex), span, { throwOnError: false, strict: 'ignore' }); } catch (e) { span.textContent = latex; }
   return span;
 }
 
@@ -628,52 +655,49 @@ function editRegions() {
 // ---------------------------------------------------------------- 한글 서식 (app/hwp_format.py 와 같은 규칙)
 const MM = 72 / 25.4;
 const PAPERS = { A4: [210, 297], B4: [257, 364], A3: [297, 420] };
-const FMT_DEFAULT = { paper: 'orig', cols: 'orig', col_line: true, left_only: false, margins_mm: null,
-  col_gap_mm: null, body_pt: null, break_each: 'none', problem_gap_mm: null };
-// 원본 크기를 모를 때 미리보기 기준: A4 2단, 여백 15mm
-const FMT_AUTO = { page_w_pt: 210 * MM, page_h_pt: 297 * MM, margins_pt: [15 * MM, 15 * MM, 15 * MM, 15 * MM], cols: 2, col_gap_pt: 8 * MM, body_pt: 10 };
-const clampNum = (v, lo, hi) => { if (v === '' || v === null || v === undefined) return null; const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : null; };
+const LINE = 1.6; // 한 줄 높이 = 글자 크기 × 1.6
+const FMT_DEFAULT = { paper: 'orig', cols: 'orig', col_line: true, left_only: false,
+  margins_mm: { top: 15, bottom: 15, left: 15, right: 15 }, col_gap_mm: 8, body_pt: 10, break_each: 'none', problem_gap_lines: 3 };
+// 원본 크기를 모를 때 미리보기 기준: A4 2단
+const FMT_AUTO = { page_w_pt: 210 * MM, page_h_pt: 297 * MM, cols: 2 };
+const clampNum = (v, lo, hi, d) => { if (v === '' || v === null || v === undefined) return d; const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
 function fmtNormalize(f) {
-  const o = { ...FMT_DEFAULT, ...(f || {}) };
+  f = f || {};
+  const o = { ...FMT_DEFAULT, ...f };
   if (!['orig', ...Object.keys(PAPERS)].includes(o.paper)) o.paper = 'orig';
   o.cols = [1, 2].includes(Number(o.cols)) ? Number(o.cols) : 'orig';
   if (!['none', 'column', 'page'].includes(o.break_each)) o.break_each = 'none';
   o.col_line = !!o.col_line; o.left_only = !!o.left_only;
-  if (o.margins_mm && typeof o.margins_mm === 'object') {
-    const m = {}; for (const k of ['left', 'right', 'top', 'bottom']) m[k] = clampNum(o.margins_mm[k], 0, 80);
-    o.margins_mm = Object.values(m).some((v) => v !== null) ? m : null;
-  } else o.margins_mm = null;
-  o.col_gap_mm = clampNum(o.col_gap_mm, 0, 60); o.body_pt = clampNum(o.body_pt, 6, 20); o.problem_gap_mm = clampNum(o.problem_gap_mm, 0, 200);
-  return o;
+  const m = f.margins_mm && typeof f.margins_mm === 'object' ? f.margins_mm : {};
+  o.margins_mm = {}; for (const k of ['top', 'bottom', 'left', 'right']) o.margins_mm[k] = clampNum(m[k], 0, 80, FMT_DEFAULT.margins_mm[k]);
+  o.col_gap_mm = clampNum(o.col_gap_mm, 0, 60, FMT_DEFAULT.col_gap_mm); o.body_pt = clampNum(o.body_pt, 6, 20, FMT_DEFAULT.body_pt);
+  o.problem_gap_lines = clampNum(o.problem_gap_lines, 0, 30, FMT_DEFAULT.problem_gap_lines);
+  const out = {}; for (const k of Object.keys(FMT_DEFAULT)) out[k] = o[k]; // 차례 고정 (기본값 비교용)
+  return out;
 }
 const fmtIsDefault = (f) => JSON.stringify(fmtNormalize(f)) === JSON.stringify(FMT_DEFAULT);
 function fmtSummary(f) {
   f = fmtNormalize(f);
-  if (fmtIsDefault(f)) return '원본과 같게';
-  const out = [];
-  if (f.paper !== 'orig') out.push(f.paper);
-  if (f.cols !== 'orig') out.push(`${f.cols}단`);
+  const m = f.margins_mm;
+  const out = [f.paper === 'orig' ? '용지 원본' : f.paper, f.cols === 'orig' ? '단 원본' : `${f.cols}단`];
   if (f.left_only) out.push('왼쪽 단만');
   if (!f.col_line) out.push('중앙선 없음');
-  if (f.margins_mm) out.push('여백 ' + ['top', 'bottom', 'left', 'right'].map((k) => f.margins_mm[k] === null ? '원본' : f.margins_mm[k]).join('/') + 'mm');
-  if (f.col_gap_mm !== null) out.push(`단 간격 ${f.col_gap_mm}mm`);
-  if (f.body_pt !== null) out.push(`글자 ${f.body_pt}pt`);
+  out.push('여백 ' + ['top', 'bottom', 'left', 'right'].map((k) => m[k]).join('/') + 'mm', `단 간격 ${f.col_gap_mm}mm`, `글자 ${f.body_pt}pt`);
   if (f.break_each === 'column') out.push('문제마다 새 단'); else if (f.break_each === 'page') out.push('문제마다 새 쪽');
-  if (f.problem_gap_mm !== null) out.push(`문제 간격 ${f.problem_gap_mm}mm`);
+  out.push(`문제 간격 ${f.problem_gap_lines}줄`);
   return out.join(', ');
 }
 function fmtResolve(f, a) {
   f = fmtNormalize(f);
   let w = a.page_w_pt, h = a.page_h_pt;
   if (PAPERS[f.paper]) { let [pw, ph] = PAPERS[f.paper]; if (w > h) [pw, ph] = [ph, pw]; w = pw * MM; h = ph * MM; }
-  let [l, r, t, b] = a.margins_pt;
-  if (f.margins_mm) { const m = f.margins_mm; [l, r, t, b] = [['left', l], ['right', r], ['top', t], ['bottom', b]].map(([k, v]) => m[k] !== null ? m[k] * MM : v); }
+  const m = f.margins_mm;
+  let [l, r, t, b] = [m.left, m.right, m.top, m.bottom].map((v) => v * MM);
   const cols = f.cols === 'orig' ? a.cols : f.cols;
   const minText = 40 * MM;
   if (w - l - r < minText) { const k = Math.max(0, (w - minText) / Math.max(1e-6, l + r)); l *= k; r *= k; }
   return { w, h, l, r, t, b, cols, left_only: f.left_only && cols === 2, col_line: f.col_line,
-    gap: f.col_gap_mm === null ? a.col_gap_pt : f.col_gap_mm * MM, body: f.body_pt === null ? a.body_pt : f.body_pt,
-    brk: f.break_each, pgap: f.problem_gap_mm === null ? null : f.problem_gap_mm * MM };
+    gap: f.col_gap_mm * MM, body: f.body_pt, brk: f.break_each, pgap: f.problem_gap_lines * LINE * f.body_pt };
 }
 function fmtPreview(f) {
   const R = fmtResolve(f, FMT_AUTO);
@@ -686,7 +710,7 @@ function fmtPreview(f) {
     parts.push(`<rect x="${x0}" y="${y0}" width="${x1 - x0}" height="${y1 - y0}" fill="none" stroke="#d0d7de" stroke-dasharray="6 6" stroke-width="${R.w / 300}"/>`);
     parts.push(`<text x="${(x0 + x1) / 2}" y="${(y0 + y1) / 2}" text-anchor="middle" font-size="${R.w / 25}" fill="#8c959f">풀이 공간</text>`);
   }
-  const lh = Math.max(4, R.body * 1.6), gap = R.pgap === null ? 2 * R.body : R.pgap;
+  const lh = Math.max(4, R.body * LINE), gap = R.pgap;
   let num = 1;
   for (const [x0, y0, x1, y1] of text) {
     let yy = y0;
@@ -709,13 +733,13 @@ let fmt = (() => { try { return fmtNormalize(JSON.parse(localStorageGet('fmt') |
 const FMT_IN = { mt: 'top', mb: 'bottom', ml: 'left', mr: 'right' };
 function fmtToForm() {
   $('fmt-paper').value = fmt.paper; $('fmt-cols').value = String(fmt.cols); $('fmt-line').checked = fmt.col_line; $('fmt-left').checked = fmt.left_only;
-  for (const [id, k] of Object.entries(FMT_IN)) $('fmt-' + id).value = fmt.margins_mm?.[k] ?? '';
-  $('fmt-gap').value = fmt.col_gap_mm ?? ''; $('fmt-body').value = fmt.body_pt ?? ''; $('fmt-break').value = fmt.break_each; $('fmt-pgap').value = fmt.problem_gap_mm ?? '';
+  for (const [id, k] of Object.entries(FMT_IN)) $('fmt-' + id).value = fmt.margins_mm[k];
+  $('fmt-gap').value = fmt.col_gap_mm; $('fmt-body').value = fmt.body_pt; $('fmt-break').value = fmt.break_each; $('fmt-pgap').value = fmt.problem_gap_lines;
 }
 function fmtFromForm() {
   const m = {}; for (const [id, k] of Object.entries(FMT_IN)) m[k] = $('fmt-' + id).value;
   fmt = fmtNormalize({ paper: $('fmt-paper').value, cols: $('fmt-cols').value, col_line: $('fmt-line').checked, left_only: $('fmt-left').checked,
-    margins_mm: m, col_gap_mm: $('fmt-gap').value, body_pt: $('fmt-body').value, break_each: $('fmt-break').value, problem_gap_mm: $('fmt-pgap').value });
+    margins_mm: m, col_gap_mm: $('fmt-gap').value, body_pt: $('fmt-body').value, break_each: $('fmt-break').value, problem_gap_lines: $('fmt-pgap').value });
   localStorageSet('fmt', JSON.stringify(fmt));
   fmtShow();
 }
