@@ -66,3 +66,16 @@ def test_left_only_one_column_with_line_and_page_breaks():
     assert 'colCount="2"' not in sec
     assert 'pageBreak="1"' in sec
     assert any("master" in n.lower() for n in names)  # 가운데 선 (바탕쪽)
+
+
+def test_eq_size_default_11pt():
+    """수식 크기는 본문(10pt)과 따로, 초기값 11pt"""
+    assert F.DEFAULT["body_pt"] == 10.0 and F.DEFAULT["eq_pt"] == 11.0
+    assert F.normalize({"eq_pt": ""})["eq_pt"] == 11.0
+    items = [{"paras": [[("text", "식 "), ("eq", "x ^{2}")]]}]
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "t.hwpx")
+        write_hwpx(out, items, page_w_pt=595, page_h_pt=842, body_pt=10, eq_pt=11)
+        with zipfile.ZipFile(out) as z:
+            sec = z.read("Contents/section0.xml").decode("utf-8")
+    assert re.search(r'<hp:equation[^>]*baseUnit="1100"', sec), re.findall(r'<hp:equation[^>]*>', sec)

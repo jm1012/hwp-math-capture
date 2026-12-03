@@ -388,7 +388,8 @@ def build(jobs, results, page_info, ems, dpi, out_path, fmt=None):
 
     return write_hwpx(out_path, items, page_w_pt=res["page_w_pt"], page_h_pt=res["page_h_pt"],
                       margins_pt=res["margins_pt"], cols=res["cols"], col_gap_pt=res["col_gap_pt"],
-                      col_line=res["col_line"], left_only=res["left_only"], body_pt=body_pt)
+                      col_line=res["col_line"], left_only=res["left_only"], body_pt=body_pt,
+                      eq_pt=res["eq_pt"])
 
 
 def default_reader():

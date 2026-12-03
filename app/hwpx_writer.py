@@ -68,17 +68,18 @@ def _text_w(s, em):
     return w * em
 
 
-def seg_width(segs, body_pt):
+def seg_width(segs, body_pt, eq_pt=None):
     """글자·수식 조각들의 대략 폭 (HWPUNIT). 수식은 python-hwpx 측정값(한글이 그릴 크기)"""
     from hwpx.equation.measure import measure_equation
     em = body_pt * PT
+    eq_em = (eq_pt or body_pt) * PT
     w = 0.0
     for k, v in segs:
         if k == "text":
             w += _text_w(v, em)
         elif k == "eq":
             try:
-                w += measure_equation(v, base_unit=round(em)).width
+                w += measure_equation(v, base_unit=round(eq_em)).width
             except Exception:  # noqa: BLE001
                 w += _text_w(v, em)
         elif k == "pic":
@@ -86,11 +87,11 @@ def seg_width(segs, body_pt):
     return w
 
 
-def layout_choices(items, col_w, body_pt):
+def layout_choices(items, col_w, body_pt, eq_pt=None):
     """선지 배치: 다 들어가면 한 줄, 아니면 반씩 두 줄(5개면 3개+2개), 그래도 길면 한 줄에 하나.
     선지 사이는 탭(같은 간격의 탭 자리)으로 띄움. 결과: (줄마다 segs, 탭 자리 HWPUNIT 목록 또는 None)"""
     n = len(items)
-    widest = max(seg_width(it, body_pt) for it in items) + 1.5 * body_pt * PT  # 선지 사이 최소 1.5글자
+    widest = max(seg_width(it, body_pt, eq_pt) for it in items) + 1.5 * body_pt * PT  # 선지 사이 최소 1.5글자
     for per in (n, (n + 1) // 2, 1):
         if per == 1 or widest <= col_w / per:
             break
@@ -137,12 +138,13 @@ def _box_format(d, p, body_pt, kind="body", text=""):
 
 def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_pt=(42, 42, 42, 42),
                cols: int = 2, col_gap_pt: float = 24, col_line: bool = True, body_pt: float = 10.0,
-               eq_font: str = "HYhwpEQ", left_only: bool = False) -> dict:
+               eq_font: str = "HYhwpEQ", left_only: bool = False, eq_pt: float | None = None) -> dict:
     """items 를 .hwpx 로 저장. margins_pt = (왼쪽, 오른쪽, 위, 아래). 결과: 개수 요약
     left_only: 2단 자리 중 왼쪽 단에만 쓰고 오른쪽은 비움 (풀이 공간). 1단 + 오른쪽 여백을 넓혀 만들고,
     가운데 선은 바탕쪽에 그음. item 의 "page_break" 는 그 문제 앞에서 쪽 나누기."""
     from hwpx import HwpxDocument
 
+    eq_pt = eq_pt or body_pt  # 수식 글자 크기 (없으면 본문과 같게)
     d = HwpxDocument.new()
     landscape = page_w_pt > page_h_pt
     d.page.set_size(width=round(page_w_pt * PT), height=round(page_h_pt * PT),
@@ -194,7 +196,7 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
                 p.add_run("\t", char_pr_id_ref=st["body_cp"])
             elif k == "eq":
                 try:
-                    p.add_equation(v, font_size=body_pt, font=eq_font, char_pr_id_ref=st["body_cp"])
+                    p.add_equation(v, font_size=eq_pt, font=eq_font, char_pr_id_ref=st["body_cp"])
                 except Exception:  # noqa: BLE001  한글이 못 그릴 스크립트(괄호 짝 등): 글자로 남겨 둠
                     p.add_run(v, char_pr_id_ref=st["body_cp"])
                     continue
@@ -236,7 +238,7 @@ def write_hwpx(path: str, items, *, page_w_pt: float, page_h_pt: float, margins_
             rows = [segs]
             tabs = None
             if len(segs) == 1 and segs[0][0] == "choices":
-                rows, tabs = layout_choices(segs[0][1], col_w, body_pt)
+                rows, tabs = layout_choices(segs[0][1], col_w, body_pt, eq_pt)
             for ri, row in enumerate(rows):
                 p = new_par()
                 last_p = p

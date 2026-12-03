@@ -79,10 +79,11 @@ class FormatDialog:
 
         self.gap = entry(6, "단 간격", f["col_gap_mm"], "mm")
         self.body = entry(7, "글자 크기", f["body_pt"], "pt")
-        combo(8, "문제 배치", "break_each", BREAK_NAMES, f["break_each"])
-        self.pgap = entry(9, "문제 사이 간격", f["problem_gap_lines"], "줄 (문제가 쪽 끝에서 잘리면 통째로 다음 쪽으로)")
+        self.eq = entry(8, "수식 크기", f["eq_pt"], "pt")
+        combo(9, "문제 배치", "break_each", BREAK_NAMES, f["break_each"])
+        self.pgap = entry(10, "문제 사이 간격", f["problem_gap_lines"], "줄 (문제가 쪽 끝에서 잘리면 통째로 다음 쪽으로)")
         tk.Label(left, text="용지·단의 '원본과 같게'는 원본 PDF 의 크기·단 수를 따릅니다.", font=FS, bg="white", fg="#666").grid(
-            row=10, column=0, columnspan=5, sticky="w", pady=(8, 0))
+            row=11, column=0, columnspan=5, sticky="w", pady=(8, 0))
 
         right = tk.Frame(w, bg="white")
         right.grid(row=0, column=1, sticky="n", padx=(16, 0))
@@ -116,7 +117,7 @@ class FormatDialog:
         m = {k: num(v) for k, v in self.margin.items()}
         return HF.normalize({"paper": pick("paper"), "cols": pick("cols"), "col_line": self.col_line.get(),
                              "left_only": self.left_only.get(), "margins_mm": m, "col_gap_mm": num(self.gap),
-                             "body_pt": num(self.body), "break_each": pick("break_each"),
+                             "body_pt": num(self.body), "eq_pt": num(self.eq), "break_each": pick("break_each"),
                              "problem_gap_lines": num(self.pgap)})
 
     def _draw(self):
@@ -170,7 +171,7 @@ class FormatDialog:
         self.left_only.set(d["left_only"])
         for k, v in self.margin.items():
             v.set(f"{d['margins_mm'][k]:g}")
-        for v, k in ((self.gap, "col_gap_mm"), (self.body, "body_pt"), (self.pgap, "problem_gap_lines")):
+        for v, k in ((self.gap, "col_gap_mm"), (self.body, "body_pt"), (self.eq, "eq_pt"), (self.pgap, "problem_gap_lines")):
             v.set(f"{d[k]:g}")
         self._draw()
 

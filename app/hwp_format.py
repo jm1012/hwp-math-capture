@@ -1,4 +1,4 @@
-"""PDF → 한글 파일 변환의 '한글 서식' (용지·단·중앙선·여백·글자 크기·문제 간격).
+"""PDF → 한글 파일 변환의 '한글 서식' (용지·단·중앙선·여백·글자·수식 크기·문제 간격).
 
 용지·단은 "orig" 이면 원본 PDF 와 같게. 여백·간격·글자 크기·문제 간격은 늘 값이 있음 (빈 값은 기본값).
 exe(pdf_dialog·review_dialog)와 웹(webapi)이 같이 쓴다. 미리보기 그림도 여기서 계산한다.
@@ -18,10 +18,11 @@ DEFAULT = {
     "margins_mm": {"top": 15.0, "bottom": 15.0, "left": 15.0, "right": 15.0},
     "col_gap_mm": 8.0,      # 단 사이 간격
     "body_pt": 10.0,        # 본문 글자 크기
+    "eq_pt": 11.0,          # 수식 글자 크기
     "break_each": "none",   # none | column(문제마다 새 단) | page(문제마다 새 쪽)
     "problem_gap_lines": 3.0,  # 문제 사이 빈 줄 수
 }
-LIMITS = {"margin": (0, 80), "col_gap_mm": (0, 60), "body_pt": (6, 20), "problem_gap_lines": (0, 30)}
+LIMITS = {"margin": (0, 80), "col_gap_mm": (0, 60), "body_pt": (6, 20), "eq_pt": (6, 24), "problem_gap_lines": (0, 30)}
 
 
 def normalize(fmt) -> dict:
@@ -50,7 +51,7 @@ def normalize(fmt) -> dict:
     m = (fmt or {}).get("margins_mm")
     m = m if isinstance(m, dict) else {}
     out["margins_mm"] = {k: num(m.get(k), *LIMITS["margin"], DEFAULT["margins_mm"][k]) for k in ("top", "bottom", "left", "right")}
-    for k in ("col_gap_mm", "body_pt", "problem_gap_lines"):
+    for k in ("col_gap_mm", "body_pt", "eq_pt", "problem_gap_lines"):
         out[k] = num(out[k], *LIMITS[k], DEFAULT[k])
     return out
 
@@ -82,7 +83,7 @@ def resolve(fmt, auto: dict) -> dict:
         l, r = l * k, r * k
     return {
         "page_w_pt": w, "page_h_pt": h, "margins_pt": (l, r, t, b), "cols": cols, "col_gap_pt": gap,
-        "col_line": f["col_line"], "left_only": left_only, "body_pt": body,
+        "col_line": f["col_line"], "left_only": left_only, "body_pt": body, "eq_pt": f["eq_pt"],
         "break_each": f["break_each"],
         "problem_gap_pt": f["problem_gap_lines"] * LINE * body,
         # 원본 단 나누기를 그대로 따를지: 단 수가 원본과 같고 다른 배치를 고르지 않았을 때만
@@ -116,6 +117,7 @@ def summary(fmt) -> str:
     out.append("여백 " + "/".join(f"{m[k]:g}" for k in ("top", "bottom", "left", "right")) + "mm")
     out.append(f"단 간격 {f['col_gap_mm']:g}mm")
     out.append(f"글자 {f['body_pt']:g}pt")
+    out.append(f"수식 {f['eq_pt']:g}pt")
     if f["break_each"] == "column":
         out.append("문제마다 새 단")
     elif f["break_each"] == "page":

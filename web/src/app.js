@@ -657,7 +657,7 @@ const MM = 72 / 25.4;
 const PAPERS = { A4: [210, 297], B4: [257, 364], A3: [297, 420] };
 const LINE = 1.6; // 한 줄 높이 = 글자 크기 × 1.6
 const FMT_DEFAULT = { paper: 'orig', cols: 'orig', col_line: true, left_only: false,
-  margins_mm: { top: 15, bottom: 15, left: 15, right: 15 }, col_gap_mm: 8, body_pt: 10, break_each: 'none', problem_gap_lines: 3 };
+  margins_mm: { top: 15, bottom: 15, left: 15, right: 15 }, col_gap_mm: 8, body_pt: 10, eq_pt: 11, break_each: 'none', problem_gap_lines: 3 };
 // 원본 크기를 모를 때 미리보기 기준: A4 2단
 const FMT_AUTO = { page_w_pt: 210 * MM, page_h_pt: 297 * MM, cols: 2 };
 const clampNum = (v, lo, hi, d) => { if (v === '' || v === null || v === undefined) return d; const x = Number(v); return Number.isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d; };
@@ -671,6 +671,7 @@ function fmtNormalize(f) {
   const m = f.margins_mm && typeof f.margins_mm === 'object' ? f.margins_mm : {};
   o.margins_mm = {}; for (const k of ['top', 'bottom', 'left', 'right']) o.margins_mm[k] = clampNum(m[k], 0, 80, FMT_DEFAULT.margins_mm[k]);
   o.col_gap_mm = clampNum(o.col_gap_mm, 0, 60, FMT_DEFAULT.col_gap_mm); o.body_pt = clampNum(o.body_pt, 6, 20, FMT_DEFAULT.body_pt);
+  o.eq_pt = clampNum(o.eq_pt, 6, 24, FMT_DEFAULT.eq_pt);
   o.problem_gap_lines = clampNum(o.problem_gap_lines, 0, 30, FMT_DEFAULT.problem_gap_lines);
   const out = {}; for (const k of Object.keys(FMT_DEFAULT)) out[k] = o[k]; // 차례 고정 (기본값 비교용)
   return out;
@@ -682,7 +683,7 @@ function fmtSummary(f) {
   const out = [f.paper === 'orig' ? '용지 원본' : f.paper, f.cols === 'orig' ? '단 원본' : `${f.cols}단`];
   if (f.left_only) out.push('왼쪽 단만');
   if (!f.col_line) out.push('중앙선 없음');
-  out.push('여백 ' + ['top', 'bottom', 'left', 'right'].map((k) => m[k]).join('/') + 'mm', `단 간격 ${f.col_gap_mm}mm`, `글자 ${f.body_pt}pt`);
+  out.push('여백 ' + ['top', 'bottom', 'left', 'right'].map((k) => m[k]).join('/') + 'mm', `단 간격 ${f.col_gap_mm}mm`, `글자 ${f.body_pt}pt`, `수식 ${f.eq_pt}pt`);
   if (f.break_each === 'column') out.push('문제마다 새 단'); else if (f.break_each === 'page') out.push('문제마다 새 쪽');
   out.push(`문제 간격 ${f.problem_gap_lines}줄`);
   return out.join(', ');
@@ -734,12 +735,12 @@ const FMT_IN = { mt: 'top', mb: 'bottom', ml: 'left', mr: 'right' };
 function fmtToForm() {
   $('fmt-paper').value = fmt.paper; $('fmt-cols').value = String(fmt.cols); $('fmt-line').checked = fmt.col_line; $('fmt-left').checked = fmt.left_only;
   for (const [id, k] of Object.entries(FMT_IN)) $('fmt-' + id).value = fmt.margins_mm[k];
-  $('fmt-gap').value = fmt.col_gap_mm; $('fmt-body').value = fmt.body_pt; $('fmt-break').value = fmt.break_each; $('fmt-pgap').value = fmt.problem_gap_lines;
+  $('fmt-gap').value = fmt.col_gap_mm; $('fmt-body').value = fmt.body_pt; $('fmt-eq').value = fmt.eq_pt; $('fmt-break').value = fmt.break_each; $('fmt-pgap').value = fmt.problem_gap_lines;
 }
 function fmtFromForm() {
   const m = {}; for (const [id, k] of Object.entries(FMT_IN)) m[k] = $('fmt-' + id).value;
   fmt = fmtNormalize({ paper: $('fmt-paper').value, cols: $('fmt-cols').value, col_line: $('fmt-line').checked, left_only: $('fmt-left').checked,
-    margins_mm: m, col_gap_mm: $('fmt-gap').value, body_pt: $('fmt-body').value, break_each: $('fmt-break').value, problem_gap_lines: $('fmt-pgap').value });
+    margins_mm: m, col_gap_mm: $('fmt-gap').value, body_pt: $('fmt-body').value, eq_pt: $('fmt-eq').value, break_each: $('fmt-break').value, problem_gap_lines: $('fmt-pgap').value });
   localStorageSet('fmt', JSON.stringify(fmt));
   fmtShow();
 }
