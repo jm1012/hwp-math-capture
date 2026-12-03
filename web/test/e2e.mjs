@@ -46,8 +46,8 @@ await page.waitForFunction((n) => document.querySelectorAll('#jobs li.done, #job
 const convSec = (Date.now() - tc) / 1000;
 console.log(sec(), 'convert', convSec.toFixed(0) + 's:', await page.textContent('#cv-msg'));
 console.log(await page.textContent('#jobs'));
-for (const li of await page.$$('#jobs li.done')) {
-  const [dl] = await Promise.all([page.waitForEvent('download'), (await li.$('text=.hwpx 내려받기')).click()]);
+for (const li of await page.$$('#outs li.done')) {
+  const [dl] = await Promise.all([page.waitForEvent('download'), (await li.$('text=한글 파일 (.hwpx)')).click()]);
   await dl.saveAs(path.join(outDir, dl.suggestedFilename()));
   console.log('saved', dl.suggestedFilename());
 }
@@ -85,7 +85,10 @@ if (unreadRow) {
   await page.locator('#review').screenshot({ path: path.join(outDir, '5b_unread.png') });
 }
 const tr = Date.now();
-await page.click('text=해상도 2배로 다시 읽기');
+// 다시 읽기: 영역 나누기 창을 그대로 확인 (자동 영역대로 다시 읽음)
+await page.click('text=수식·글·그림 영역 나누기…');
+await page.waitForSelector('#dlg[open]');
+await page.click('#dlg-ok');
 // 다시 읽는 중 표시: 진행 막대·하는 일·걸린 시간
 await page.waitForSelector('.pane.rr', { timeout: 10000 });
 await page.waitForTimeout(3000);
@@ -93,7 +96,7 @@ console.log('rereading:', await page.textContent('.pane.rr'));
 await page.locator('#review').screenshot({ path: path.join(outDir, '5c_rereading.png') });
 await page.waitForSelector('.pane.cand', { timeout: 600000 });
 if (await page.$('.pane.rr')) throw new Error('다시 읽기가 끝났는데 진행 표시가 남아 있음');
-console.log(sec(), 'reread x2', ((Date.now() - tr) / 1000).toFixed(1) + 's');
+console.log(sec(), 'reread', ((Date.now() - tr) / 1000).toFixed(1) + 's');
 await page.locator('#review').screenshot({ path: path.join(outDir, '6_candidate.png') });
 await page.click('text=이 결과로 바꾸기');
 await page.waitForSelector('#rv-msg.ok');
@@ -116,9 +119,10 @@ await page.waitForSelector('#dlg[open]');
 await page.waitForTimeout(500);
 await page.locator('#dlg').screenshot({ path: path.join(outDir, '8_box.png') });
 await page.click('#dlg-cancel');
-const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('#btn-rebuild')]);
+const [dl2] = await Promise.all([page.waitForEvent('download'), page.click('#outs li >> nth=0 >> text=수정 한글 파일 (.hwpx)')]);
 await dl2.saveAs(path.join(outDir, 'rebuilt_' + dl2.suggestedFilename()));
-console.log(sec(), 'rebuilt:', await page.textContent('#rv-msg'));
+await page.waitForSelector('#out-msg.ok');
+console.log(sec(), 'rebuilt:', await page.textContent('#out-msg'));
 const stats = await page.evaluate(() => null);
 fs.writeFileSync(path.join(outDir, 'console.log'), logs.join('\n'));
 fs.writeFileSync(path.join(outDir, 'timing.json'), JSON.stringify({ convert_sec: convSec }));

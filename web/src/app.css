@@ -137,9 +137,9 @@ a { color: var(--accent); }
 .res .condbox { border: 1px solid var(--fg, #222); padding: 2px 10px; margin: 6px 0; }
 
 /* 한글 서식 */
-.fmt { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 10px 0; }
-.fmt summary { cursor: pointer; font-weight: 600; }
-.fmt summary span { font-weight: 400; color: var(--muted); }
+.fmt { margin: 6px 0 14px; }
+.fmt-sum { margin: 0 0 4px; }
+#out h3 { font-size: 16px; margin: 8px 0 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .fmt-body { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 10px; }
 .fmt-form { flex: 1 1 320px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .fmt-form fieldset { border: 1px solid var(--line); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 6px 10px; margin: 0; }

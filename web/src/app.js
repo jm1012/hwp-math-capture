@@ -116,7 +116,6 @@ function renderJobs() {
     btns.className = 'jbtns';
     const mk = (t, f, cls) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; if (cls) b.className = cls; btns.appendChild(b); return b; };
     if (j.state === 'done') {
-      mk('.hwpx 내려받기', () => download(j.hwpx.name, j.hwpx.bytes), 'primary');
       mk('문제 확인', () => openReview(j)).disabled = busy;
     }
     if (j.state !== 'run' && !busy) mk('빼기', () => { jobs = jobs.filter((x) => x !== j); if (reviewJob === j) { $('review').hidden = true; reviewJob = null; } renderJobs(); });
@@ -129,10 +128,58 @@ function renderJobs() {
     }
     ul.appendChild(li);
   }
-  const done = jobs.filter((j) => j.state === 'done');
-  $('btn-zip').hidden = done.length < 2;
+  renderOuts();
   $('btn-convert').disabled = !eng.ready || busy || !waiting;
   $('btn-convert').textContent = waiting > 1 ? `PDF ${waiting}개 한글 파일로 변환` : '한글 파일로 변환';
+}
+
+// 한글 서식과 내려받기: 변환한 파일 그대로(한글 파일), 고친 내용 + 지금 서식으로 다시 만든 파일(수정 한글 파일)
+function editName(name) { return name.replace(/\.hwpx$/i, '') + '_수정.hwpx'; }
+function renderOuts() {
+  const done = jobs.filter((j) => j.state === 'done');
+  const ul = $('outs');
+  ul.innerHTML = '';
+  for (const j of done) {
+    const li = document.createElement('li');
+    li.className = 'job done';
+    const name = document.createElement('span');
+    name.className = 'jname';
+    name.textContent = j.hwpx.name;
+    const st = document.createElement('span');
+    st.className = 'jstate';
+    st.textContent = j.edited ? '고친 문제 있음' : '';
+    const btns = document.createElement('span');
+    btns.className = 'jbtns';
+    const mk = (t, f, cls) => { const b = document.createElement('button'); b.textContent = t; b.onclick = f; if (cls) b.className = cls; btns.appendChild(b); return b; };
+    mk('한글 파일 (.hwpx)', () => download(j.hwpx.name, j.hwpx.bytes), 'primary');
+    mk('수정 한글 파일 (.hwpx)', () => rebuildJob(j)).disabled = busy;
+    li.append(name, st, btns);
+    ul.appendChild(li);
+  }
+  $('outs-empty').hidden = done.length > 0;
+  $('btn-zip').hidden = done.length < 2;
+}
+
+async function rebuildJob(j) {
+  if (busy) return;
+  busy = true;
+  renderJobs();
+  try {
+    const other = reviewJob && reviewJob !== j;
+    if (other && cand) { eng.call('drop', { k: cand.k }); cand = null; renderMain(); } // 다른 PDF 를 다시 만들면 확인 중 후보는 버림
+    if (reviewJob !== j) await eng.call('useJob', { job: j.id });
+    say($('out-msg'), `${j.hwpx.name} 다시 만드는 중…`);
+    const r = await eng.call('rebuild', { fmt, out: editName(j.hwpx.name) });
+    if (other) await eng.call('useJob', { job: reviewJob.id });
+    else if (reviewJob !== j) await eng.call('useJob', { job: j.id });
+    download(editName(j.hwpx.name), r.hwpx);
+    say($('out-msg'), `수정 한글 파일을 만들었습니다 (문단 ${r.counts.paragraphs || 0}개, 수식 ${r.counts.equations || 0}개). 내려받은 파일을 한글에서 여세요.`, 'ok');
+  } catch (e) {
+    say($('out-msg'), `만들지 못했습니다: ${e.message}`, 'err');
+  } finally {
+    busy = false;
+    renderJobs();
+  }
 }
 
 $('file').onchange = () => { addFiles($('file').files); $('file').value = ''; };
@@ -487,22 +534,11 @@ async function accept() {
   cand = null;
   const p = probs.find((x) => x.k === k);
   if (p) { p.flags = cur.flags; p.edited = true; }
+  if (reviewJob) { reviewJob.edited = true; renderOuts(); }
   fillList();
   renderMain();
-  say($('rv-msg'), `${cur.label} 결과를 바꿨습니다. 다 고친 뒤 [고친 결과로 .hwpx 다시 만들기]를 누르세요.`, 'ok');
+  say($('rv-msg'), `${cur.label} 결과를 바꿨습니다. 다 고친 뒤 아래 [한글 서식과 내려받기]에서 [수정 한글 파일]을 누르세요.`, 'ok');
 }
-
-$('btn-rebuild').onclick = async () => {
-  if (busy) return;
-  try {
-    const r = await eng.call('rebuild', { fmt: fmtIsDefault(fmt) ? null : fmt });
-    reviewJob.hwpx = { name: reviewJob.hwpx.name, bytes: r.hwpx };
-    download(reviewJob.hwpx.name, r.hwpx);
-    say($('rv-msg'), `다시 만들었습니다 (문단 ${r.counts.paragraphs || 0}개, 수식 ${r.counts.equations || 0}개). 내려받은 파일을 한글에서 여세요.`, 'ok');
-  } catch (e) {
-    say($('rv-msg'), `만들지 못했습니다: ${e.message}`, 'err');
-  }
-};
 
 // ---------------------------------------------------------------- 영역 고르기 창
 const KIND = { math: ['수식', 'var(--math)'], text: ['글', 'var(--text)'], image: ['그림', 'var(--image)'] };
