@@ -167,8 +167,8 @@ const handlers = {
   },
   accept({ k }) { return JSON.parse(api.accept(k)); },
   drop({ k }) { api.drop(k); return null; },
-  rebuild({ fmt } = {}) {
-    const r = JSON.parse(api.rebuild(fmt ? JSON.stringify(fmt) : ''));
+  rebuild({ fmt, out } = {}) {
+    const r = JSON.parse(api.rebuild(fmt ? JSON.stringify(fmt) : '', out || ''));
     r.hwpx = py.FS.readFile(r.out);
     return r;
   },

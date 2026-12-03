@@ -229,14 +229,16 @@ def _fmt(f):
     return None if not f or hwp_format.is_default(f) else hwp_format.normalize(f)
 
 
-def rebuild(fmt_json: str = "") -> str:
-    """바꾼 결과로 .hwpx 다시 만들기 (인식은 다시 하지 않음). fmt_json: 한글 서식 (주면 그 서식으로)"""
+def rebuild(fmt_json: str = "", name: str = "") -> str:
+    """바꾼 결과로 .hwpx 다시 만들기 (인식은 다시 하지 않음). fmt_json: 한글 서식 (주면 그 서식으로)
+    name: 결과 파일 이름 (주면 변환한 파일 옆에 따로 저장 → 변환한 파일은 그대로)"""
     import pdf_work as W
     if fmt_json:
         _work.fmt = _fmt(json.loads(fmt_json))
         W.save(_work)
-    counts = W.rebuild(_work)
-    return json.dumps({"out": _work.out, "counts": counts}, ensure_ascii=False)
+    out = os.path.join(os.path.dirname(_work.out), os.path.basename(name)) if name else _work.out
+    counts = W.rebuild(_work, out)
+    return json.dumps({"out": out, "counts": counts}, ensure_ascii=False)
 
 
 # ---------------------------------------------------------------- 시험용 (184장 회귀)

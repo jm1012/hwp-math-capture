@@ -44,45 +44,16 @@
       <label class="chk"><input type="checkbox" id="opt-figures" checked> 그림·그래프·표를 그림으로 넣기</label>
       <label class="chk"><input type="checkbox" id="opt-letters" checked> 알파벳 대문자를 수식 글꼴로 통일</label>
     </div>
-    <details class="fmt" id="fmt">
-      <summary>한글 서식: <span id="fmt-sum"></span></summary>
-      <div class="fmt-body">
-        <div class="fmt-form">
-          <label>용지 <select id="fmt-paper"><option value="orig">원본과 같게</option><option value="A4">A4 (210×297)</option><option value="B4">B4 (257×364)</option><option value="A3">A3 (297×420)</option></select></label>
-          <label>단 <select id="fmt-cols"><option value="orig">원본과 같게</option><option value="1">1단</option><option value="2">2단</option></select></label>
-          <label class="chk"><input type="checkbox" id="fmt-line" checked> 단 사이 중앙선 긋기</label>
-          <label class="chk"><input type="checkbox" id="fmt-left"> 왼쪽 단에만 문제 쓰기 (오른쪽은 풀이 공간, 2단일 때)</label>
-          <fieldset><legend>여백 (mm)</legend>
-            <label>위 <input type="number" id="fmt-mt" min="0" max="80" step="1"></label>
-            <label>아래 <input type="number" id="fmt-mb" min="0" max="80" step="1"></label>
-            <label>왼쪽 <input type="number" id="fmt-ml" min="0" max="80" step="1"></label>
-            <label>오른쪽 <input type="number" id="fmt-mr" min="0" max="80" step="1"></label>
-          </fieldset>
-          <label>단 간격 <input type="number" id="fmt-gap" min="0" max="60" step="1"> mm</label>
-          <label>글자 크기 <input type="number" id="fmt-body" min="6" max="20" step="0.5"> pt</label>
-          <label>수식 크기 <input type="number" id="fmt-eq" min="6" max="24" step="0.5"> pt</label>
-          <label>문제 배치 <select id="fmt-break"><option value="none">원본처럼 이어서</option><option value="column">문제마다 새 단</option><option value="page">문제마다 새 쪽</option></select></label>
-          <label>문제 사이 간격 <input type="number" id="fmt-pgap" min="0" max="30" step="1"> 줄</label>
-          <p class="muted small">용지·단의 '원본과 같게'는 원본 PDF 의 크기·단 수를 따릅니다. 문제가 쪽 끝에서 잘리면 통째로 다음 쪽(단)으로 넘깁니다. 바꾼 서식은 다음 변환과 [고친 결과로 .hwpx 다시 만들기]에 쓰입니다.</p>
-          <button type="button" id="fmt-reset">기본값으로</button>
-        </div>
-        <figure class="fmt-prev">
-          <svg id="fmt-svg" role="img" aria-label="쪽 모양 미리보기"></svg>
-          <figcaption class="muted small" id="fmt-info"></figcaption>
-        </figure>
-      </div>
-    </details>
     <ul id="jobs" class="jobs"></ul>
     <div class="row">
       <div class="row gap">
         <button id="btn-convert" class="primary" disabled>한글 파일로 변환</button>
         <button id="btn-cancel" hidden>멈추기</button>
       </div>
-      <button id="btn-zip" hidden>완료된 .hwpx 모두 내려받기 (zip)</button>
     </div>
     <div class="bar" id="cv-bar" hidden><div></div></div>
     <p id="cv-msg" class="muted"></p>
-    <p class="muted small">PDF 가 여러 개면 하나씩 차례로 변환해 PDF 마다 한글 파일을 따로 만듭니다. 변환이 끝난 PDF 는 다른 PDF 가 변환되는 동안에도 내려받을 수 있습니다.</p>
+    <p class="muted small">PDF 가 여러 개면 하나씩 차례로 변환해 PDF 마다 한글 파일을 따로 만듭니다. 변환이 끝난 파일은 아래 [한글 서식과 내려받기]에서 받습니다. 다른 PDF 가 변환되는 동안에도 받을 수 있습니다.</p>
   </section>
 
   <!-- 문제 확인 -->
@@ -91,7 +62,6 @@
       <h2>문제 확인 <span class="muted small" id="rv-file"></span></h2>
       <div class="row gap">
         <label class="chk"><input type="checkbox" id="only-flag"> 확인할 문제(⚠)만</label>
-        <button id="btn-rebuild" class="primary">고친 결과로 .hwpx 다시 만들기</button>
       </div>
     </div>
     <p class="muted small" id="rv-summary"></p>
@@ -108,6 +78,45 @@
     </div>
     <p class="muted small center">키보드 ← → 로도 넘길 수 있습니다. "확인할 문제(⚠)만"을 켜면 ⚠ 문제만 넘깁니다.</p>
     <p id="rv-msg" class="msg"></p>
+  </section>
+
+  <!-- 한글 서식과 내려받기 -->
+  <section class="card" id="out">
+    <h2>한글 서식과 내려받기</h2>
+    <div class="fmt" id="fmt">
+      <p class="muted small fmt-sum">지금 서식: <span id="fmt-sum"></span></p>
+    <div class="fmt-body">
+      <div class="fmt-form">
+        <label>용지 <select id="fmt-paper"><option value="orig">원본과 같게</option><option value="A4">A4 (210×297)</option><option value="B4">B4 (257×364)</option><option value="A3">A3 (297×420)</option></select></label>
+        <label>단 <select id="fmt-cols"><option value="orig">원본과 같게</option><option value="1">1단</option><option value="2">2단</option></select></label>
+        <label class="chk"><input type="checkbox" id="fmt-line" checked> 단 사이 중앙선 긋기</label>
+        <label class="chk"><input type="checkbox" id="fmt-left"> 왼쪽 단에만 문제 쓰기 (오른쪽은 풀이 공간, 2단일 때)</label>
+        <fieldset><legend>여백 (mm)</legend>
+          <label>위 <input type="number" id="fmt-mt" min="0" max="80" step="1"></label>
+          <label>아래 <input type="number" id="fmt-mb" min="0" max="80" step="1"></label>
+          <label>왼쪽 <input type="number" id="fmt-ml" min="0" max="80" step="1"></label>
+          <label>오른쪽 <input type="number" id="fmt-mr" min="0" max="80" step="1"></label>
+        </fieldset>
+        <label>단 간격 <input type="number" id="fmt-gap" min="0" max="60" step="1"> mm</label>
+        <label>글자 크기 <input type="number" id="fmt-body" min="6" max="20" step="0.5"> pt</label>
+        <label>수식 크기 <input type="number" id="fmt-eq" min="6" max="24" step="0.5"> pt</label>
+        <label>문제 배치 <select id="fmt-break"><option value="none">원본처럼 이어서</option><option value="column">문제마다 새 단</option><option value="page">문제마다 새 쪽</option></select></label>
+        <label>문제 사이 간격 <input type="number" id="fmt-pgap" min="0" max="30" step="1"> 줄</label>
+        <p class="muted small">용지·단의 '원본과 같게'는 원본 PDF 의 크기·단 수를 따릅니다. 문제가 쪽 끝에서 잘리면 통째로 다음 쪽(단)으로 넘깁니다. 바꾼 서식은 다음 변환과 [수정 한글 파일]에 쓰입니다.</p>
+        <button type="button" id="fmt-reset">기본값으로</button>
+      </div>
+      <figure class="fmt-prev">
+        <svg id="fmt-svg" role="img" aria-label="쪽 모양 미리보기"></svg>
+        <figcaption class="muted small" id="fmt-info"></figcaption>
+      </figure>
+    </div>
+    </div>
+    <h3>내려받기</h3>
+    <p class="muted small" id="outs-empty">PDF 를 변환하면 여기서 내려받습니다.</p>
+    <ul id="outs" class="jobs"></ul>
+    <button id="btn-zip" hidden>변환한 한글 파일 모두 내려받기 (zip)</button>
+    <p class="muted small"><b>한글 파일</b>: 변환할 때 만든 파일 그대로입니다. <b>수정 한글 파일</b>: 문제 확인에서 고친 내용과 지금 서식으로 다시 만든 파일입니다 (인식은 다시 하지 않음).</p>
+    <p id="out-msg" class="msg"></p>
   </section>
 
   <!-- exe 안내 -->
