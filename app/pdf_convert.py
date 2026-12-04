@@ -175,13 +175,17 @@ def _put_number(hwp, num, erased):
 
 def convert(pdf_path: str, out_path: str, reader, *, pages: str | None = None, dpi: int = 150,
             figures: bool = True, letters=None, progress=None, cancel=None, log=None, debug_dir=None, work_dir=None,
-            fmt=None) -> Report:
+            fmt=None, handwriting: bool = False) -> Report:
     """reader: passage.PassageReader (또는 같은 꼴로 부를 수 있는 것, rec_image 필요).
     fmt: 한글 서식 (hwp_format; None 이면 원본과 같게).
+    handwriting: 학생 필기 지우기 (handwriting.py, 기본 꺼짐).
     progress(완료 수, 전체 수, 글) 로 진행 상황을 알림. cancel: threading.Event (set 되면 멈춤, 지금까지 결과는 저장 안 함)"""
     from hwpx_writer import write_hwpx
 
     t0 = time.time()
+    if handwriting:
+        import handwriting as HW
+        HW.use_detector(getattr(reader, "figures", None))
     doc = L.open_pdf(pdf_path)
     idx = parse_pages(pages, len(doc))
     rep = Report(pages=len(idx))
@@ -213,7 +217,7 @@ def convert(pdf_path: str, out_path: str, reader, *, pages: str | None = None, d
                 continue
         if not L.has_text_layer(words):
             words = []
-        img = L.render(doc, i, dpi)
+        img = L.render(doc, i, dpi, handwriting)
         probs, info = L.split_page(img, words, i, dpi, rec=reader.rec_image)
         if not any(p.num is not None for p in probs) and not seen_problem:
             rep.skipped.append((i + 1, "문제 번호 없음 (표지·안내)"))
@@ -284,7 +288,8 @@ def convert(pdf_path: str, out_path: str, reader, *, pages: str | None = None, d
         ids = {id(info): n for n, info in enumerate(page_info)}
         save(Work(dir=work_dir, pdf=pdf_path, out=out_path, dpi=dpi, figures=figures, letters=letters,
                   page_info=page_info, probs=[p for p, _, _ in jobs], pinfo=[ids[id(inf)] for _, _, inf in jobs],
-                  results=results, ems=ems, flags=flags, edited=[False] * len(jobs), regions=regions, fmt=fmt), crops)
+                  results=results, ems=ems, flags=flags, edited=[False] * len(jobs), regions=regions, fmt=fmt,
+                  handwriting=handwriting), crops)
         rep.work_dir = work_dir
     rep.flagged = [(p.page + 1, p.num, f) for (p, _, _), f in zip(jobs, flags) if f]
 
@@ -413,11 +418,12 @@ if __name__ == "__main__":
     ap.add_argument("--dpi", type=int, default=150)
     ap.add_argument("--debug", default="", help="문제 그림·인식 결과를 남길 폴더")
     ap.add_argument("--no-work", action="store_true", help="작업 폴더(<이름>_작업)를 만들지 않음")
+    ap.add_argument("--handwriting", action="store_true", help="학생 필기 지우기")
     a = ap.parse_args()
     out = a.out or os.path.splitext(a.pdf)[0] + ".hwpx"
     rd = default_reader()
     rep = convert(a.pdf, out, rd, pages=a.pages, dpi=a.dpi, letters=(True, False), debug_dir=a.debug or None,
                   work_dir=None if a.no_work else os.path.splitext(out)[0] + "_작업",
-                  progress=lambda d, t, m: print(f"[{d}/{t}] {m}", flush=True))
+                  progress=lambda d, t, m: print(f"[{d}/{t}] {m}", flush=True), handwriting=a.handwriting)
     print(rep.text())
     print("저장:", out)

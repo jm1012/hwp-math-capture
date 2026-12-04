@@ -93,7 +93,8 @@ def convert(job: int, pdf_path: str, out_name: str, opts_json: str, progress) ->
         if opts.get("letters_unify", True) else None
     rep = conv(pdf_path, out, _rec.passage, pages=opts.get("pages") or None, dpi=int(opts.get("dpi", 150)),
                figures=bool(opts.get("figures", True)), letters=letters, work_dir=wdir,
-               progress=lambda d, t, m: progress(d, t, m), cancel=_Cancel(), fmt=_fmt(opts.get("fmt")))
+               progress=lambda d, t, m: progress(d, t, m), cancel=_Cancel(), fmt=_fmt(opts.get("fmt")),
+               handwriting=bool(opts.get("handwriting", False)))
     import pdf_work as W
     w = W.load(wdir)
     w.pdf, w.out = pdf_path, out
@@ -186,7 +187,13 @@ def problem(k: int) -> str:
                        "crop": crop, "result": result,
                        "regions": w.regions[k] if k < len(w.regions) else [],
                        "user_regions": w.user_regions[k] if k < len(w.user_regions) else [],
-                       "page": p.page, "box": p.box}, ensure_ascii=False)
+                       "page": p.page, "box": p.box, "hw": bool(w.handwriting)}, ensure_ascii=False)
+
+
+def original(k: int) -> str:
+    """필기를 지우기 전 문제 그림 (필기 지우기를 켜고 변환한 경우 비교용)"""
+    import pdf_work as W
+    return _png(W.original_crop(_work, k))
 
 
 def page_image(page: int) -> str:

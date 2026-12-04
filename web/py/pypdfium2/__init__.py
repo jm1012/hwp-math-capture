@@ -64,9 +64,9 @@ class PdfPage:
     def get_size(self):
         return self._w, self._h
 
-    def render(self, scale=1, **kw):
+    def render(self, scale=1, draw_annots=True, **kw):
         w, h = math.ceil(self._w * scale), math.ceil(self._h * scale)
-        res = _helper().render(self.doc._h, self.i, w, h)
+        res = _helper().render(self.doc._h, self.i, w, h, bool(draw_annots))
         return PdfBitmap(Image.frombytes("RGB", (w, h), res.to_bytes()))
 
     def get_textpage(self):

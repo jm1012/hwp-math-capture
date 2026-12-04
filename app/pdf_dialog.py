@@ -66,13 +66,18 @@ class PdfDialog:
                                   anchor="w", justify="left", wraplength=380)
         self.fmt_label.grid(row=3, column=1, sticky="we", padx=6, pady=(6, 0))
         tk.Button(w, text="바꾸기…", font=f, command=self._pick_format).grid(row=3, column=2, pady=(6, 0))
+        # 학생 필기 지우기 (기본 꺼짐, 트레이 메뉴와 같은 설정)
+        self.hw = tk.BooleanVar(value=bool(cfg.get("handwriting", False)))
+        tk.Checkbutton(w, text="학생 필기 지우기 (필기 있는 스캔본일 때만 켜세요)", variable=self.hw, font=f, bg="white",
+                       activebackground="white", command=self._set_hw).grid(row=4, column=0, columnspan=3, sticky="w",
+                                                                            pady=(6, 0))
         self.bar = ttk.Progressbar(w, length=440, mode="determinate", maximum=1000)
-        self.bar.grid(row=4, column=0, columnspan=3, pady=(12, 4), sticky="we")
+        self.bar.grid(row=5, column=0, columnspan=3, pady=(12, 4), sticky="we")
         self.msg = tk.Label(w, text="본인이 쓸 권리가 있는 자료만 변환하세요. 문제마다 몇 초씩 걸립니다.",
                             font=("Malgun Gothic", 9), bg="white", fg="#555", anchor="w", justify="left", wraplength=520)
-        self.msg.grid(row=5, column=0, columnspan=3, sticky="we")
+        self.msg.grid(row=6, column=0, columnspan=3, sticky="we")
         bar = tk.Frame(w, bg="white")
-        bar.grid(row=6, column=0, columnspan=3, sticky="e", pady=(10, 0))
+        bar.grid(row=7, column=0, columnspan=3, sticky="e", pady=(10, 0))
         self.go = tk.Button(bar, text="변환 시작", font=f, width=10, command=self._start)
         self.go.pack(side="left")
         self.stop = tk.Button(bar, text="취소", font=f, width=8, command=self._cancel, state="disabled")
@@ -82,7 +87,7 @@ class PdfDialog:
         self.review_btn = tk.Button(bar, text="문제 확인", font=f, width=9, command=self._review, state="disabled")
         self.review_btn.pack(side="left", padx=(6, 0))
         tk.Button(w, text="예전 변환 결과 확인…", font=("Malgun Gothic", 9), command=self._open_work).grid(
-            row=7, column=0, columnspan=2, sticky="w", pady=(6, 0))
+            row=8, column=0, columnspan=2, sticky="w", pady=(6, 0))
         self.work_dir = None
         w.protocol("WM_DELETE_WINDOW", self._close)
         import dropfiles
@@ -128,6 +133,14 @@ class PdfDialog:
         from format_dialog import FormatDialog
         FormatDialog(self.win, self.fmt, self._set_format)
 
+    def _set_hw(self):
+        self.cfg["handwriting"] = bool(self.hw.get())
+        if self.save_cfg:
+            try:
+                self.save_cfg()
+            except Exception:  # noqa: BLE001
+                pass
+
     def _set_format(self, fmt):
         import hwp_format
         self.fmt = fmt
@@ -164,6 +177,7 @@ class PdfDialog:
         self.bar["value"] = 0
         self._say("인식 모델 준비 중…")
         self.t0 = time.time()
+        self._hw_on = bool(self.hw.get())
         self.worker = threading.Thread(target=self._run, args=(pdf, out, self.pages.get()), daemon=True)
         self.worker.start()
 
@@ -181,7 +195,8 @@ class PdfDialog:
             rep = convert(pdf, out, LockedReader(self.rec), pages=pages, dpi=int(c.get("pdf_dpi", 150)),
                           figures=bool(c.get("figures", True)), letters=letters,
                           progress=lambda d, t, m: self.win.after(0, self._progress, d, t, m), cancel=self.cancel,
-                          work_dir=work_dir_for(out), fmt=None if hwp_format.is_default(self.fmt) else self.fmt)
+                          work_dir=work_dir_for(out), fmt=None if hwp_format.is_default(self.fmt) else self.fmt,
+                          handwriting=self._hw_on)
             self.win.after(0, self._done, rep, out)
         except Cancelled:
             self.win.after(0, self._fail, "취소했습니다. 파일은 만들지 않았습니다.")

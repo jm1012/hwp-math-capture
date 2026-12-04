@@ -56,12 +56,13 @@ self.pdfHelper = {
     return r;
   },
   // pypdfium2 PdfPage.render 기본값과 같게: BGR, 흰 바탕, 주석 그림(FPDF_ANNOT) → RGB 바이트
-  render(h, i, w, hgt) {
+  // annots=false: 주석(태블릿 필기 등)은 빼고 그림 (학생 필기 지우기)
+  render(h, i, w, hgt, annots = true) {
     const m = pdfium.pdfium;
     const page = pdfium.FPDF_LoadPage(docs.get(h).doc, i);
     const bmp = pdfium.FPDFBitmap_CreateEx(w, hgt, 2 /* FPDFBitmap_BGR */, 0, 0);
     pdfium.FPDFBitmap_FillRect(bmp, 0, 0, w, hgt, 0xFFFFFFFF);
-    pdfium.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, hgt, 0, 0x01 /* FPDF_ANNOT */);
+    pdfium.FPDF_RenderPageBitmap(bmp, page, 0, 0, w, hgt, 0, annots ? 0x01 /* FPDF_ANNOT */ : 0);
     const stride = pdfium.FPDFBitmap_GetStride(bmp);
     const buf = pdfium.FPDFBitmap_GetBuffer(bmp);
     const src = m.HEAPU8;
@@ -161,6 +162,7 @@ const handlers = {
   problems() { return JSON.parse(api.problems()); },
   problem({ k }) { return JSON.parse(api.problem(k)); },
   pageImage({ page }) { return api.page_image(page); },
+  original({ k }) { return api.original(k); },
   reread({ k, opts }) {
     return JSON.parse(api.reread(k, JSON.stringify(opts || {}),
       (f, msg) => self.postMessage({ type: 'progress', done: f, total: 1, text: msg, what: 'reread' })));
