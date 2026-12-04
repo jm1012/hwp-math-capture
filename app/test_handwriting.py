@@ -85,3 +85,16 @@ def test_render_drops_ink_annotation(tmp_path):
     without = np.asarray(L.render(d, 0, 72, handwriting=True))
     assert with_ink.min() < 100          # 필기 주석이 그려짐
     assert without.min() > 240           # 지우기를 켜면 주석 없이 빈 쪽
+
+
+def test_array_regex_no_backtracking_hang():
+    """필기를 잘못 읽은 긴 결과에서 배열→분수 정규식이 멈추지 않아야 함 (예전에는 몇 시간)"""
+    import time
+
+    import passage
+    s = "\\begin{array}{c} " + "\\alpha b " * 400 + " x"
+    t = time.time()
+    assert passage._ARRAY2.search(s) is None
+    assert time.time() - t < 1
+    m = passage._ARRAY2.search("\\begin{matrix}\\alpha+1 \\\\ x^{2}\\end{matrix}")
+    assert m.group(1) == "\\alpha+1" and m.group(2) == "x^{2}"
