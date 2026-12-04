@@ -198,7 +198,8 @@ $('btn-convert').onclick = async () => {
   busy = true;
   stopAll = false;
   $('btn-cancel').hidden = false;
-  const opts = { pages: $('opt-pages').value.trim(), figures: $('opt-figures').checked, letters_unify: $('opt-letters').checked };
+  const opts = { pages: $('opt-pages').value.trim(), figures: $('opt-figures').checked, letters_unify: $('opt-letters').checked,
+    handwriting: $('opt-hw').checked };
   if (!fmtIsDefault(fmt)) opts.fmt = fmt;
   const tAll = performance.now();
   for (const [n, j] of todo.entries()) {
@@ -441,6 +442,25 @@ function regionToggle() {
   return wrap;
 }
 
+// 필기 지우기를 켜고 변환한 경우: 지우기 전 그림과 바꿔 보기
+let showOrig = false;
+function origToggle() {
+  const lab = document.createElement('label');
+  lab.className = 'regtoggle';
+  const cb = document.createElement('input');
+  cb.type = 'checkbox'; cb.checked = showOrig;
+  cb.onchange = async () => {
+    showOrig = cb.checked;
+    const c = cur;
+    if (showOrig && c && !c.orig) {
+      try { c.orig = await eng.call('original', { k: c.k }); } catch { c.orig = null; }
+    }
+    renderMain();
+  };
+  lab.append(cb, ' 필기 지우기 전 보기');
+  return lab;
+}
+
 // 다시 읽는 중 표시
 function rrNode() {
   const c = document.createElement('div');
@@ -468,7 +488,9 @@ function renderMain() {
   a.className = 'pane';
   a.innerHTML = `<h3>원본 · ${cur.label}</h3>`;
   a.querySelector('h3').appendChild(regionToggle());
-  if (cur.crop) a.appendChild(cropNode(cur.crop, cur.regions));
+  if (cur.hw) a.querySelector('h3').appendChild(origToggle());
+  const png = cur.hw && showOrig && cur.orig ? cur.orig : cur.crop;
+  if (png) a.appendChild(cropNode(png, cur.regions));
   const b = document.createElement('div');
   b.className = 'pane';
   b.innerHTML = '<h3>인식 결과 <span class="hwpscript">(수식에 마우스를 올리면 한글 수식)</span></h3>';
@@ -799,3 +821,7 @@ boot().catch((e) => {
   say($('setup-msg'), `준비하지 못했습니다: ${e.message}. Ctrl+F5 로 새로 고쳐 보세요.`, 'err');
   console.error(e);
 });
+
+// 학생 필기 지우기: 기본 꺼짐, 마지막 선택은 이 브라우저에 기억
+$('opt-hw').checked = localStorageGet('hw') === '1';
+$('opt-hw').onchange = () => localStorageSet('hw', $('opt-hw').checked ? '1' : '0');

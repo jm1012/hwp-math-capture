@@ -140,9 +140,12 @@ def _split_at_rules(boxes, gray, lh):
     return out
 
 
+# 한 칸 조각: 일반 글자 | 명령(\\alpha) | 기호 명령(\\,) | 중괄호 묶음. 원자 묶음 (?>…) 으로 한 번 정한 조각은 다시 나누지 않음
+# (예전 식은 '\\alpha' 를 '\\a'+'lpha' 등 여러 가지로 나눌 수 있어, 필기를 잘못 읽은 긴 결과에서 몇 시간씩 멈췄음)
+_CELL = r"(?:(?>[^{}\\&]|\\[A-Za-z]+(?![A-Za-z])|\\[^A-Za-z\\]|\{(?:[^{}]|\{[^{}]*\})*\}))+?"
 _ARRAY2 = re.compile(r"\\begin\{(?:array\}\s*\{\s*c\s*\}|matrix\}|smallmatrix\})\s*"
-                     r"((?:[^{}\\&]|\\[A-Za-z]+|\\[^\\]|\{(?:[^{}]|\{[^{}]*\})*\})+?)\s*\\\\\s*"
-                     r"((?:[^{}\\&]|\\[A-Za-z]+|\\[^\\]|\{(?:[^{}]|\{[^{}]*\})*\})+?)\s*(?:\\\\\s*)?\\end\{(?:array|matrix|smallmatrix)\}")
+                     r"(" + _CELL + r")\s*\\\\\s*"
+                     r"(" + _CELL + r")\s*(?:\\\\\s*)?\\end\{(?:array|matrix|smallmatrix)\}")
 
 
 def _has_bar(gray, cw):

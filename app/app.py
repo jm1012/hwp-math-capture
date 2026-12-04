@@ -25,7 +25,8 @@ OPEN_REQ = os.path.join(HERE, "open_request.txt")  # 이미 켜진 프로그램�
 if sys.stderr is None or sys.stdout is None:  # pythonw 로 실행하면 콘솔이 없음
     sys.stdout = sys.stderr = open(os.path.join(HERE, "error.log"), "a", encoding="utf-8", buffering=1)
 DEFAULT_CONFIG = {"hotkey": "ctrl+shift+q", "passage_hotkey": "ctrl+alt+j", "font_pt": 11, "figures": True,
-                  "letters_unify": True, "letters_bold": True, "letters_italic": False}
+                  "letters_unify": True, "letters_bold": True, "letters_italic": False,
+                  "handwriting": False}
 MODES = {  # 모드: (설정 키, 이름)
     "formula": ("hotkey", "수식"),
     "passage": ("passage_hotkey", "지문"),
@@ -208,6 +209,8 @@ class App:
                 pystray.MenuItem("지문 단축키 변경…", lambda: self.events.put(("hotkey_dialog", "passage"))),
                 pystray.MenuItem("지문 속 그림·표도 넣기", lambda: self.events.put("toggle_figures"),
                                  checked=lambda item: bool(self.cfg.get("figures", True))),
+                pystray.MenuItem("학생 필기 지우기 (필기 있는 스캔본)", lambda: self.events.put(("toggle", "handwriting")),
+                                 checked=lambda item: bool(self.cfg.get("handwriting", False))),
                 pystray.MenuItem("알파벳 표기", pystray.Menu(
                     pystray.MenuItem("하나로 통일 (모두 수식으로)", lambda: self.events.put(("toggle", "letters_unify")),
                                      checked=lambda item: bool(self.cfg.get("letters_unify", True))),
@@ -261,6 +264,9 @@ class App:
                         pass
                     if self.tray:
                         self.tray.update_menu()
+                    if key == "handwriting":
+                        self.toast.show("학생 필기 지우기", "색 펜·흐린 연필 필기를 지우고 읽습니다 (캡처·PDF 변환)."
+                                        if self.cfg[key] else "필기 지우기를 껐습니다.")
                 elif ev == "toggle_figures":
                     self.cfg["figures"] = not self.cfg.get("figures", True)
                     try:
@@ -404,7 +410,8 @@ class App:
             c = self.cfg
             letters = (bool(c.get("letters_bold", True)), bool(c.get("letters_italic", False))) \
                 if c.get("letters_unify", True) else None
-            paras = self.rec.read_passage(img, figures=bool(c.get("figures", True)), letters=letters)
+            paras = self.rec.read_passage(img, figures=bool(c.get("figures", True)), letters=letters,
+                                          handwriting=bool(c.get("handwriting", False)))
             if not paras:
                 raise RuntimeError("글자나 수식을 찾지 못했습니다. 영역을 조금 넓게 잡아 보세요.")
             hwp = []
