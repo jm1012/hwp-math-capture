@@ -45,8 +45,6 @@ class Recognizer:
                 MFD(models.path("mfd/pix2text-mfd-1.5.onnx")), self.mfr,
                 models.path("ocr/det.onnx"), models.path("ocr/rec_korean.onnx"),
                 models.path("ocr/rec_korean_dict.txt"), figures=figures)
-            import handwriting
-            handwriting.use_detector(figures)
         except Exception as e:  # noqa: BLE001
             self.error = e
         finally:

@@ -183,9 +183,6 @@ def convert(pdf_path: str, out_path: str, reader, *, pages: str | None = None, d
     from hwpx_writer import write_hwpx
 
     t0 = time.time()
-    if handwriting:
-        import handwriting as HW
-        HW.use_detector(getattr(reader, "figures", None))
     doc = L.open_pdf(pdf_path)
     idx = parse_pages(pages, len(doc))
     rep = Report(pages=len(idx))

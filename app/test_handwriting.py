@@ -48,16 +48,14 @@ def test_printed_color_fill_kept():
     assert np.abs(out[340:450, 410:630] - np.asarray(im)[340:450, 410:630].astype(int)).max() == 0
 
 
-def test_light_pencil_removed_figure_protected():
+def test_pencil_and_thin_curves_kept():
+    """연필(무채색)은 지우지 않음: 인쇄된 가는 곡선(중괄호·그래프)과 가를 수 없어서 (v2.1.0 모델 몫)"""
     im = page()
     d = ImageDraw.Draw(im)
     pts = [(80 + 6 * t, 450 + 25 * np.sin(t / 4)) for t in range(80)]
-    d.line(pts, fill=(160, 160, 160), width=3)                       # 빈 곳의 흐린 연필 글씨
-    out = np.asarray(HW.erase(im)).astype(int)
-    assert out[425:478, 80:560].min() > 200
-    # 같은 곡선이 그림 상자 안이면 (인쇄된 흐린 곡선일 수 있음) 지키기
-    out2 = np.asarray(HW.erase(im, protect=[[60, 420, 600, 490]])).astype(int)
-    assert out2[425:478, 80:560].min() < 200
+    d.line(pts, fill=(160, 160, 160), width=3)
+    out, removed = HW.erase(im, return_mask=True)
+    assert not removed.any() and np.array_equal(np.asarray(out), np.asarray(im))
 
 
 def test_render_drops_ink_annotation(tmp_path):
