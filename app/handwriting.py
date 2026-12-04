@@ -32,14 +32,17 @@ def _cv2():
 
 
 def background(a: np.ndarray) -> np.ndarray:
-    """채널마다 바탕(종이) 밝기 추정: 큰 최대값 필터로 글자를 지우고 흐리게"""
+    """채널마다 바탕(종이) 밝기 추정. 넓은 칸의 중앙값 = 종이색 (글자는 칸의 절반이 안 됨).
+    최대값으로 잡으면 잡음 때문에 종이보다 밝아져 지운 자리가 흰 얼룩으로 보였음.
+    글자가 빽빽한 곳(굵은 제목)은 중앙값이 어두워질 수 있어 최대값 쪽(조금 줄인 것)과 비교해 밝은 쪽을 씀"""
     cv2 = _cv2()
     h, w = a.shape[:2]
     k = max(15, (min(h, w) // 40) | 1)
+    u8 = np.clip(a, 0, 255).astype(np.uint8)
+    med = cv2.medianBlur(u8, min(k, 31) | 1).astype(np.float32)
     ker = cv2.getStructuringElement(cv2.MORPH_RECT, (k, k))
-    bg = cv2.dilate(a, ker)
-    bg = cv2.blur(bg, (k, k))
-    return np.maximum(bg, 1)
+    hi = cv2.blur(cv2.dilate(a, ker), (k, k)) * 0.93
+    return np.maximum(np.maximum(med, hi), 1)
 
 
 def erase(img: Image.Image, return_mask: bool = False):
