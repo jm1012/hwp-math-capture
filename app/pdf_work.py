@@ -44,6 +44,7 @@ class Work:
     regions: list = field(default_factory=list)     # 문제마다 영역 [{"box": 문제 그림 픽셀, "kind": math/text/image}]
     user_regions: list = field(default_factory=list)  # 사용자가 정한 영역 (있으면 다시 읽을 때 씀)
     fmt: dict | None = None                         # 한글 서식 (hwp_format; None 이면 원본과 같게)
+    handwriting: bool = False                       # 학생 필기 지우기를 켜고 변환했는지
 
     def label(self, k: int) -> str:
         p = self.probs[k]
@@ -240,6 +241,7 @@ def save(work: Work, crops=None):
         "results": [_paras_to_json(r, k, figdir) for k, r in enumerate(work.results)],
         "ems": work.ems, "flags": work.flags, "edited": work.edited,
         "regions": work.regions, "user_regions": work.user_regions, "fmt": work.fmt,
+        "handwriting": work.handwriting,
     }
     tmp = os.path.join(work.dir, "work.json.tmp")
     with open(tmp, "w", encoding="utf-8") as f:
@@ -267,7 +269,8 @@ def load(wdir: str) -> Work:
                 pinfo=d["pinfo"], results=[_paras_from_json(r, wdir) for r in d["results"]], ems=d.get("ems", []),
                 flags=d.get("flags") or [[] for _ in range(n)], edited=d.get("edited") or [False] * n,
                 regions=d.get("regions") or [[] for _ in range(n)],
-                user_regions=d.get("user_regions") or [[] for _ in range(n)], fmt=d.get("fmt"))
+                user_regions=d.get("user_regions") or [[] for _ in range(n)], fmt=d.get("fmt"),
+                handwriting=bool(d.get("handwriting", False)))
 
 
 def crop_path(work: Work, k: int) -> str:
@@ -275,15 +278,23 @@ def crop_path(work: Work, k: int) -> str:
 
 
 # ---------------------------------------------------------------- 다시 읽기
-def page_image(work: Work, page: int, scale: float = 1.0) -> Image.Image:
+def page_image(work: Work, page: int, scale: float = 1.0, original: bool = False) -> Image.Image:
+    """쪽 그림 (변환 때와 같게). original: 필기를 지우기 전 그림"""
     doc = L.open_pdf(work.pdf)
     try:
-        return L.render(doc, page, round(work.dpi * scale))
+        return L.render(doc, page, round(work.dpi * scale), work.handwriting and not original)
     finally:
         try:
             doc.close()
         except Exception:  # noqa: BLE001
             pass
+
+
+def original_crop(work: Work, k: int) -> Image.Image:
+    """필기를 지우기 전 문제 그림 (필기 지우기를 켜고 변환한 경우 확인 창에서 비교용)"""
+    p = work.probs[k]
+    info = work.page_info[work.pinfo[k]]
+    return L.problem_image(page_image(work, p.page, original=True), p, info["lh"])
 
 
 def reread(work: Work, k: int, reader, box=None, scale: float = 1.0, regions=None, progress=None):

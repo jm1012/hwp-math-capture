@@ -1,0 +1,41 @@
+// 필기 지우기 화면 시험: 옵션 기본 꺼짐·기억, 켜고 변환, 문제 확인에서 '필기 지우기 전 보기'
+//   node web/test/hw_e2e.mjs PDF 출력폴더 [쪽범위]
+import { createRequire } from 'module';
+import fs from 'fs';
+import path from 'path';
+const { chromium } = createRequire(import.meta.url)('playwright');
+const [pdf, outDir, pages] = process.argv.slice(2);
+const BASE = process.env.BASE || 'http://127.0.0.1:8765/';
+fs.mkdirSync(outDir, { recursive: true });
+const browser = await chromium.launch();
+const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+const page = await ctx.newPage();
+page.on('pageerror', (e) => console.log('[pageerror]', e.message));
+await ctx.route('https://huggingface.co/**', async (route) => {
+  const man = JSON.parse(fs.readFileSync(path.join(path.dirname(new URL(import.meta.url).pathname), '../dist/manifest.json')));
+  const key = Object.entries(man.hf).find(([, u]) => u === route.request().url())?.[0];
+  await route.fulfill({ status: 302, headers: { location: BASE + 'local-models/' + key, 'access-control-allow-origin': '*' } });
+});
+await page.goto(BASE);
+await page.waitForSelector('#btn-download:not([hidden]), #setup-msg.ok', { timeout: 60000 });
+if (await page.isVisible('#btn-download')) await page.click('#btn-download');
+await page.waitForSelector('#setup-msg.ok', { timeout: 300000 });
+console.log('기본값 (꺼짐이어야):', await page.isChecked('#opt-hw'));
+await page.check('#opt-hw');
+await page.reload();
+await page.waitForSelector('#setup-msg.ok', { timeout: 300000 });
+console.log('새로 고친 뒤 기억 (켜짐이어야):', await page.isChecked('#opt-hw'));
+await page.setInputFiles('#file', [pdf]);
+if (pages) await page.fill('#opt-pages', pages);
+await page.click('#btn-convert');
+await page.waitForFunction(() => document.querySelectorAll('#jobs li.done, #jobs li.fail').length >= 1, null, { timeout: 3600000 });
+console.log(await page.textContent('#jobs'));
+await (await page.$('#jobs li.done >> text=문제 확인')).click();
+await page.waitForSelector('#rv-main .cols', { timeout: 60000 });
+await page.locator('#review').screenshot({ path: path.join(outDir, 'erased.png') });
+const t = page.locator('#rv-main label:has-text("필기 지우기 전 보기") input');
+console.log('전 보기 칸 있음:', await t.count());
+await t.check();
+await page.waitForTimeout(3000);
+await page.locator('#review').screenshot({ path: path.join(outDir, 'original.png') });
+await browser.close();

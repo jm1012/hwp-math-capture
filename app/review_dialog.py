@@ -72,6 +72,11 @@ class ReviewDialog:
         self.show_regs = tk.BooleanVar(value=bool(getattr(W, "SHOW_REGIONS", False)))
         tk.Checkbutton(head, text="AI 영역 보기", variable=self.show_regs, font=FS, bg="white",
                        command=self._toggle_regions).pack(side="left", padx=(12, 0))
+        # 필기 지우기를 켜고 변환했으면: 지우기 전 그림과 바꿔 보기
+        self.show_orig = tk.BooleanVar(value=False)
+        if self.work.handwriting:
+            tk.Checkbutton(head, text="필기 지우기 전 보기", variable=self.show_orig, font=FS, bg="white",
+                           command=self._show_current).pack(side="left", padx=(12, 0))
         self.legend = tk.Frame(head, bg="white")
         for name, col in (("수식", KIND["math"][1]), ("글", KIND["text"][1]), ("그림", KIND["image"][1]),
                           ("읽지 않은 곳", "#d1242f")):
@@ -178,9 +183,12 @@ class ReviewDialog:
         fl = self.work.flags[k]
         self.reason.config(text=_reason_text(fl))
         try:
-            with Image.open(W.crop_path(self.work, k)) as im:
-                self._crop = im.convert("RGB")
-        except OSError:
+            if self.show_orig.get():
+                self._crop = W.original_crop(self.work, k)
+            else:
+                with Image.open(W.crop_path(self.work, k)) as im:
+                    self._crop = im.convert("RGB")
+        except Exception:  # noqa: BLE001  원본 PDF 가 옮겨졌거나 그림 파일이 없으면 빈 칸
             self._crop = None
         self._draw_crop()
 

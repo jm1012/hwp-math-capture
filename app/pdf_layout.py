@@ -51,8 +51,13 @@ def open_pdf(path: str):
     return pdfium.PdfDocument(path)
 
 
-def render(doc, i: int, dpi: int) -> Image.Image:
-    return doc[i].render(scale=dpi / 72).to_pil().convert("RGB")
+def render(doc, i: int, dpi: int, handwriting: bool = False) -> Image.Image:
+    """쪽 그림. handwriting: 학생 필기 지우기 – PDF 주석(태블릿 필기)을 빼고 그린 뒤 그림 속 필기를 지움"""
+    if not handwriting:
+        return doc[i].render(scale=dpi / 72).to_pil().convert("RGB")
+    import handwriting as HW
+    img = doc[i].render(scale=dpi / 72, draw_annots=False).to_pil().convert("RGB")
+    return HW.clean(img)
 
 
 def text_words(doc, i: int, dpi: int) -> list[dict]:
