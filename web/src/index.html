@@ -186,6 +186,20 @@
   </div>
 </dialog>
 
+<!-- 오인식 제보 창 -->
+<dialog id="rep">
+  <strong id="rep-title">오인식 제보</strong>
+  <p class="small" style="margin:10px 0 4px">어디가 틀렸나요? (적지 않아도 됩니다)</p>
+  <textarea id="rep-note" rows="4" maxlength="1000" style="width:100%;box-sizing:border-box"></textarea>
+  <p id="rep-notice" class="muted small"></p>
+  <label class="small"><input type="checkbox" id="rep-agree"> 위 내용을 보내는 데 동의합니다</label>
+  <p id="rep-msg" class="small"></p>
+  <div class="row gap" style="justify-content:flex-end">
+    <button id="rep-cancel">취소</button>
+    <button id="rep-ok" class="primary" disabled>보내기</button>
+  </div>
+</dialog>
+
 <script>
 // 화면 코드가 시작하지 못하면 "확인 중…" 에 멈춰 보이므로, 그때는 까닭과 새로 고침 방법을 보여 준다
 (function () {

@@ -102,6 +102,8 @@ class ReviewDialog:
         self.btn_box.pack(side="left", padx=6)
         self.btn_reg = tk.Button(bar, text="수식·글·그림 영역 나누기…", font=F, command=self._edit_regions)
         self.btn_reg.pack(side="left", padx=6)
+        self.btn_report = tk.Button(bar, text="오인식 제보하기…", font=F, command=self._report)
+        self.btn_report.pack(side="right")
 
         # 다시 읽는 중 표시 (진행 막대 + 지금 하는 일 + 걸린 시간)
         self.prog_frame = tk.Frame(right, bg="#eef4ff", padx=10, pady=8, highlightthickness=1,
@@ -380,6 +382,12 @@ class ReviewDialog:
             traceback.print_exc()
             self.say(f"복사하지 못했습니다: {e}", "#d1242f")
 
+    def _report(self):
+        if self.k is None:
+            return
+        ReportDialog(self.win, self.work, self.k, getattr(self, "_crop", None) if not self.show_orig.get() else None,
+                     self.say)
+
     def _format(self):
         from format_dialog import FormatDialog
         try:
@@ -414,6 +422,68 @@ class ReviewDialog:
             return
         self.say(f"다시 저장했습니다: {out} (문단 {counts.get('paragraphs', 0)}개, 수식 {counts.get('equations', 0)}개)",
                  "#1a7f37")
+
+
+class ReportDialog:
+    """오인식 제보: 무엇이 틀렸는지 한 줄 적고, 보낼 내용 안내를 본 뒤 보냄 (보내기는 백그라운드)"""
+
+    def __init__(self, parent, work, k, crop, say):
+        import report as R
+        self.R, self.work, self.k, self.crop, self.say = R, work, k, crop, say
+        self.q = queue.Queue()
+        w = self.win = tk.Toplevel(parent)
+        w.title("오인식 제보 — " + work.label(k))
+        w.configure(bg="white", padx=14, pady=12)
+        w.transient(parent)
+        w.resizable(False, False)
+        tk.Label(w, text="어디가 틀렸나요? (적지 않아도 됩니다)", font=("Malgun Gothic", 10, "bold"), bg="white",
+                 anchor="w").pack(fill="x")
+        self.note = tk.Text(w, width=60, height=4, font=F, wrap="word", relief="solid", bd=1)
+        self.note.pack(fill="x", pady=(4, 8))
+        tk.Label(w, text=R.NOTICE, font=FS, bg="white", fg="#555", anchor="w", justify="left",
+                 wraplength=480).pack(fill="x")
+        self.agree = tk.BooleanVar(value=False)
+        tk.Checkbutton(w, text="위 내용을 보내는 데 동의합니다", variable=self.agree, font=F, bg="white",
+                       command=self._enable).pack(anchor="w", pady=(6, 0))
+        self.status = tk.Label(w, text="", font=FS, bg="white", fg="#555", anchor="w")
+        self.status.pack(fill="x", pady=(6, 0))
+        bar = tk.Frame(w, bg="white")
+        bar.pack(fill="x", pady=(8, 0))
+        self.ok = tk.Button(bar, text="보내기", font=F, command=self._send, state="disabled")
+        self.ok.pack(side="right")
+        tk.Button(bar, text="취소", font=F, command=w.destroy).pack(side="right", padx=6)
+        self.note.focus_set()
+
+    def _enable(self):
+        self.ok.config(state="normal" if self.agree.get() else "disabled")
+
+    def _send(self):
+        self.ok.config(state="disabled")
+        self.status.config(text="보내는 중…", fg="#1f6feb")
+        note = self.note.get("1.0", "end")
+
+        def run():
+            try:
+                data = self.R.payload(self.work, self.k, note, "exe", crop=self.crop)
+                self.q.put(("ok", self.R.send(data)))
+            except Exception as e:  # noqa: BLE001
+                self.q.put(("err", str(e) if isinstance(e, RuntimeError) else f"보내지 못했습니다: {e}"))
+
+        threading.Thread(target=run, daemon=True).start()
+        self.win.after(200, self._poll)
+
+    def _poll(self):
+        try:
+            kind, v = self.q.get_nowait()
+        except queue.Empty:
+            self.win.after(200, self._poll)
+            return
+        if kind == "ok":
+            self.say(f"{self.work.label(self.k)} 오인식 제보를 보냈습니다. 고맙습니다! (제보 번호 {v[-6:]})", "#1a7f37")
+            self.win.destroy()
+        else:
+            self.status.config(text=v, fg="#d1242f")
+            self.ok.config(state="normal")
 
 
 def _reason_text(fl) -> str:

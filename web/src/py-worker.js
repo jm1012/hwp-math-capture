@@ -163,6 +163,8 @@ const handlers = {
   problem({ k }) { return JSON.parse(api.problem(k)); },
   pageImage({ page }) { return api.page_image(page); },
   original({ k }) { return api.original(k); },
+  report({ k, note }) { return JSON.parse(api.report(k, note || '')); },
+  reportNotice() { return api.report_notice(); },
   reread({ k, opts }) {
     return JSON.parse(api.reread(k, JSON.stringify(opts || {}),
       (f, msg) => self.postMessage({ type: 'progress', done: f, total: 1, text: msg, what: 'reread' })));

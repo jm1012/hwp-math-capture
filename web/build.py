@@ -269,7 +269,7 @@ def main():
     sys.path.insert(0, APP)
     import models
     from pdf_convert import __doc__ as _  # noqa: F401  (app 코드가 import 되는지 확인)
-    m = re.search(r'APP_VERSION", "([^"]+)"', open(os.path.join(APP, "build_exe.py"), encoding="utf-8").read())
+    m = re.search(r'VERSION = "([^"]+)"', open(os.path.join(APP, "version.py"), encoding="utf-8").read())
     ver = m.group(1) if m else ""
     manifest = {
         "version": ver,

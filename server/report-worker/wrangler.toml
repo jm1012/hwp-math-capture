@@ -1,0 +1,16 @@
+# 오인식 제보 받는 곳 (Cloudflare Worker + KV). 배포 방법은 README.md
+name = "hwp-math-report"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+
+# 배포 전에 `npx wrangler kv namespace create REPORTS` 로 만든 id 를 넣음
+[[kv_namespaces]]
+binding = "REPORTS"
+id = "78df59a28f144509a79c2597c8f52a5b"
+
+[vars]
+# 웹 버전 주소 (브라우저 제보 허용). exe 는 Origin 없이 보냄
+ALLOWED_ORIGINS = "https://jm1012.github.io"
+PER_IP_PER_DAY = "30"
+TOTAL_PER_DAY = "400"
+# ADMIN_TOKEN 은 비밀: `npx wrangler secret put ADMIN_TOKEN`
