@@ -190,6 +190,17 @@ def problem(k: int) -> str:
                        "page": p.page, "box": p.box, "hw": bool(w.handwriting)}, ensure_ascii=False)
 
 
+def report(k: int, note: str = "") -> str:
+    """오인식 제보 내용 → {"url": 받는 곳, "body": 보낼 JSON 글}. 보내기는 브라우저 fetch 가 함"""
+    import report as R
+    return json.dumps({"url": R.url(), "body": R.dumps(R.payload(_work, k, note, "web"))}, ensure_ascii=False)
+
+
+def report_notice() -> str:
+    import report as R
+    return R.NOTICE
+
+
 def original(k: int) -> str:
     """필기를 지우기 전 문제 그림 (필기 지우기를 켜고 변환한 경우 비교용)"""
     import pdf_work as W

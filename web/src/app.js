@@ -299,7 +299,7 @@ function updateNav() {
   $('rv-pos').textContent = i >= 0 ? `${i + 1} / ${ks.length}` : '';
 }
 document.addEventListener('keydown', (e) => {
-  if ($('review').hidden || $('dlg').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
+  if ($('review').hidden || $('dlg').open || $('rep').open || /INPUT|SELECT|TEXTAREA/.test(e.target.tagName)) return;
   if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
   if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); step(1); }
 });
@@ -504,6 +504,7 @@ function renderMain() {
   const mk = (t, f) => { const x = document.createElement('button'); x.textContent = t; x.onclick = f; x.disabled = busy; tools.appendChild(x); return x; };
   mk('문제 영역 다시 잡기…', pickBox);
   mk('수식·글·그림 영역 나누기…', editRegions);
+  mk('오인식 제보하기…', openReport).classList.add('report');
   m.appendChild(tools);
   if (rr && rr.k === cur.k) m.appendChild(rrNode());
   if (cand && cand.k === cur.k) {
@@ -560,6 +561,43 @@ async function accept() {
   fillList();
   renderMain();
   say($('rv-msg'), `${cur.label} 결과를 바꿨습니다. 다 고친 뒤 아래 [한글 서식과 내려받기]에서 [수정 한글 파일]을 누르세요.`, 'ok');
+}
+
+// ---------------------------------------------------------------- 오인식 제보
+// 문제 그림 + AI 영역 + 인식 결과를 개발자 서버로 보냄 (보낼 내용은 app/report.py 가 만듦)
+function openReport() {
+  if (!cur) return;
+  const k = cur.k, label = cur.label, dlg = $('rep');
+  $('rep-title').textContent = `오인식 제보 — ${cur.label}`;
+  $('rep-note').value = '';
+  $('rep-agree').checked = false;
+  $('rep-ok').disabled = true;
+  say($('rep-msg'), '');
+  $('rep-notice').textContent = '이 문제의 그림, AI 가 나눈 영역(수식·글·그림), 인식 결과, 프로그램 버전이 개발자에게 전송됩니다.';
+  $('rep-agree').onchange = () => { $('rep-ok').disabled = !$('rep-agree').checked; };
+  $('rep-cancel').onclick = () => dlg.close();
+  $('rep-ok').onclick = async () => {
+    $('rep-ok').disabled = true;
+    say($('rep-msg'), '보내는 중…');
+    try {
+      const r = await eng.call('report', { k, note: $('rep-note').value });
+      if (!r.url) throw new Error('제보 받는 곳이 아직 준비되지 않았습니다.');
+      let res;
+      try {
+        res = await fetch(r.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: r.body });
+      } catch (e) { throw new Error('서버에 연결하지 못했습니다. 인터넷 연결을 확인해 주세요.'); }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j.ok) throw new Error(j.error || `서버 오류 (${res.status})`);
+      dlg.close();
+      say($('rv-msg'), `${label} 오인식 제보를 보냈습니다. 고맙습니다! (제보 번호 ${String(j.id).slice(-6)})`, 'ok');
+    } catch (e) {
+      say($('rep-msg'), e.message.split('\n').filter(Boolean).pop(), 'err');
+      $('rep-ok').disabled = !$('rep-agree').checked;
+    }
+  };
+  dlg.showModal();
+  // 안내 글은 app/report.py NOTICE 와 같게 (엔진이 준비돼 있으면 거기서 받음)
+  eng.call('reportNotice').then((t) => { if (t) $('rep-notice').textContent = t; }).catch(() => {});
 }
 
 // ---------------------------------------------------------------- 영역 고르기 창
