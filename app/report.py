@@ -19,7 +19,7 @@ import urllib.request
 from version import VERSION
 
 # 제보 받는 주소. 시험할 때는 환경 변수 HWP_REPORT_URL 로 바꿀 수 있음
-REPORT_URL = ""   # Cloudflare 배포 후 채움 (…workers.dev/report)
+REPORT_URL = "https://hwp-math-report.hwp-math.workers.dev/report"
 
 NOTICE = ("이 문제의 그림, AI 가 나눈 영역(수식·글·그림), 인식 결과, 프로그램 버전이 개발자에게 전송됩니다. "
           "PDF 파일 이름이나 다른 문제는 보내지 않습니다. 보낸 자료는 오인식을 고치는 데만 쓰고 공개하지 않습니다. "

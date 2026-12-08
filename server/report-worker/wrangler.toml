@@ -6,7 +6,7 @@ compatibility_date = "2026-12-01"
 # 배포 전에 `npx wrangler kv namespace create REPORTS` 로 만든 id 를 넣음
 [[kv_namespaces]]
 binding = "REPORTS"
-id = "REPLACE_WITH_KV_ID"
+id = "78df59a28f144509a79c2597c8f52a5b"
 
 [vars]
 # 웹 버전 주소 (브라우저 제보 허용). exe 는 Origin 없이 보냄

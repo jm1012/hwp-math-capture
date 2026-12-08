@@ -19,7 +19,7 @@ npx wrangler secret put ADMIN_TOKEN          # 긴 무작위 글 (관리 페이�
 npx wrangler deploy                          # https://hwp-math-report.<계정>.workers.dev
 ```
 
-배포 주소 + `/report` 를 `app/report.py` 의 `REPORT_URL` 에 넣고 exe·웹을 다시 만든다.
+배포 주소(지금 https://hwp-math-report.hwp-math.workers.dev) + `/report` 를 `app/report.py` 의 `REPORT_URL` 에 넣고 exe·웹을 다시 만든다.
 
 ## 보기
 
