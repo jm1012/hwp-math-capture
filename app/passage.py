@@ -296,6 +296,23 @@ def find_boxes(gray, lh, th=160):
     return out
 
 
+def _mark_box(gray, b, lh, first_only=False):
+    """글자 인식이 읽은 선지 번호 동그라미 자리를 잉크에 맞춤. 글자 상자는 동그라미보다 좁은 일이 많아
+    (가장자리를 다음 값으로 읽게 됨) 좌우로 넓혀 상자와 겹치는 잉크 묶음(동그라미는 가로로 이어진 한 묶음)까지 넓히고,
+    동그라미 찾기 상자처럼 둘레 바깥까지 둔다. 동그라미 꼴(가로세로 비슷)이 아니면 None.
+    first_only: 번호와 값이 한 낱말('①ㄱ,ㄴ')이면 맨 앞 잉크 묶음만"""
+    e = 0.5 * lh
+    runs = [r for r in _ink_runs(gray, [b[0] - e, b[1], b[2] + e, b[3]], th=200) if r[1] > b[0] and r[0] < b[2]]
+    if not runs:
+        return None
+    if first_only:
+        runs = runs[:1]
+    t = _ink_box(gray, [runs[0][0], b[1], runs[-1][1], b[3]], th=200, pad=4)  # 옅은 가장자리까지 (보기 ㄱㄴㄷ 읽기도 200 기준)
+    if t is None or not 0.5 <= (t[2] - t[0]) / max(1, t[3] - t[1]) <= 1.6:
+        return None
+    return [float(x) for x in t]
+
+
 def _cut_marks(b, marks):
     """수식 박스가 보기 번호 동그라미를 품고 있으면 동그라미 자리에서 잘라 여러 박스로 나눈다.
     (보기 줄 전체, 또는 두 줄짜리 보기를 수식 하나로 잡은 경우). 결과: 박스 목록"""
@@ -595,12 +612,25 @@ class PassageReader:
             y += 1
         return [t[0], min(t[1], y0), t[2], max(t[3], y1)]
 
+    def _uncovered(self, boxes, items):
+        """이미 영역이 정해진 곳(boxes, items 의 상자)을 하얗게 지운 회색조 그림"""
+        g = self._gray.copy()
+        for b in list(boxes) + [it["box"] for it in items]:
+            x0, y0 = max(0, int(b[0])), max(0, int(b[1]))
+            g[y0:int(np.ceil(b[3])), x0:int(np.ceil(b[2]))] = 255
+        return g
+
     def _choice_math(self, img, items, choice_items, lh, maths=()):
         """선지 줄에서 번호(①~⑤) 바로 뒤 선지 값 자리의 글 조각 중 한글이 없는 것을 빼고 그 자리를 수식 상자로 돌려준다.
         선지 값은 거의 늘 수식(숫자·분수·근호)이고, 글자 OCR 은 분수를 '2|3' 처럼 한 줄로 읽어 틀리므로.
         한글이 든 선지(ㄱ, ㄴ / 참·거짓 같은 말)는 그대로 둠.
         번호는 동그라미로 찾은 것과 OCR 이 읽은 것을 쓰고, 못 찾은 번호 자리는 선지 번호들의 고른 간격으로 짐작
         (그 자리의 숫자 하나는 번호를 숫자로 읽은 것: 번호로 바꿈)."""
+        for it in items:  # 글자 인식이 읽은 번호: 상자를 동그라미 잉크에 맞춤 (좁은 상자 밖 가장자리를 값으로 읽지 않게)
+            if it["kind"] == "text" and str(it["val"]).strip() in CHOICE_MARKS:
+                t = _mark_box(self._gray, it["box"], lh)
+                if t and t[2] - t[0] <= 1.5 * (it["box"][2] - it["box"][0]) + 0.3 * lh:
+                    it["box"] = [min(t[0], it["box"][0]), it["box"][1], max(t[2], it["box"][2]), it["box"][3]]
         known = [(CHOICE_MARKS.index(c["val"]), c["box"]) for c in choice_items] + \
             [(CHOICE_MARKS.index(str(it["val"]).strip()), it["box"]) for it in items
              if it["kind"] == "text" and str(it["val"]).strip() in CHOICE_MARKS]
@@ -624,8 +654,21 @@ class PassageReader:
         if d < 2 * lh:
             return []
         out = []
-        base = 0  # 줄마다 번호는 앞 줄에 이어서 (번호 글자는 나중에 fix_choice_runs 가 차례로 바로잡음)
+        # 줄 사이 경계: 이웃 선지 줄과의 가운데. 줄 간격이 좁은 시험지에서 위·아래 줄 값을 함께 가져가지 않게
         for r in rows:
+            r["cy"] = float(np.median([(b[1] + b[3]) / 2 for b in r["all"]]))
+        rows.sort(key=lambda r: r["cy"])
+        for i, r in enumerate(rows):
+            r["lo"] = (rows[i - 1]["cy"] + r["cy"]) / 2 if i else -1e9
+            r["hi"] = (rows[i + 1]["cy"] + r["cy"]) / 2 if i + 1 < len(rows) else 1e9
+        base = 0  # 줄마다 번호는 앞 줄에 이어서 (번호 글자는 나중에 fix_choice_runs 가 차례로 바로잡음)
+        def n_marks(r):  # 줄에서 찾은 번호 수 (겹친 것은 하나로)
+            xs = sorted(b[0] for b in r["all"])
+            return sum(1 for i, x in enumerate(xs) if not i or x - xs[i - 1] > 0.6 * mw)
+        for ri, r in enumerate(rows):
+            # 아래 줄들에서 찾은 번호 수만큼은 남겨 둠: 이 줄 끝 번호 짐작은 그 안에서만
+            # ('①②③ / ④⑤' 의 첫 줄 끝에 ④ 를 지어내면 다음 줄 번호가 모자라 값이 한데 묶임)
+            reserve = sum(n_marks(o) for o in rows[ri + 1:])
             # 이 줄의 번호 자리: 찾은 동그라미(겹친 것은 하나로) + 그 사이·앞뒤의 못 찾은 자리를 고른 간격 d 로 짐작
             xs = []
             for b in sorted(r["all"], key=lambda b: b[0]):
@@ -640,7 +683,7 @@ class PassageReader:
                         x = p0 + j * d
                         filled.append(([x, r["y0"], x + mw, r["y1"]], False))
                 filled.append((b, f))
-            while len(filled) < 5 - base and filled[-1][0][0] + d + mw <= img.width:
+            while len(filled) < 5 - base - reserve and filled[-1][0][0] + d + mw <= img.width:
                 x = filled[-1][0][0] + d
                 filled.append(([x, r["y0"], x + mw, r["y1"]], False))
             spots = {base + i: v for i, v in enumerate(filled[:max(0, 5 - base)])}
@@ -654,7 +697,7 @@ class PassageReader:
                     if it["kind"] != "text" or v in CHOICE_MARKS or HANGUL_RUN.search(v):
                         continue
                     t = it["box"]; cy = (t[1] + t[3]) / 2
-                    if not m[1] - 0.6 * lh <= cy <= m[3] + 0.6 * lh:
+                    if not max(m[1] - 0.6 * lh, r["lo"]) <= cy <= min(m[3] + 0.6 * lh, r["hi"]):
                         continue
                     if not found and abs(t[0] - m[0]) < 0.5 * mw and (
                             t[2] <= m[2] + 0.3 * mw or (v == str(k + 1) and t[2] - t[0] < 1.5 * mw)):
@@ -685,11 +728,13 @@ class PassageReader:
                 if not take:
                     # 값을 글자 인식이 아예 놓친 경우('③ 0' 의 0): 번호 뒤 ~ 다음 번호 앞에 아무것도 덮지 않은 잉크가 있으면 수식으로
                     if found:
-                        ib = _ink_box(self._gray, [m[2] + 0.2 * mw, m[1] - 0.3 * lh, nxt - 0.3 * mw, m[3] + 0.3 * lh], pad=1)
+                        # 이미 읽은 자리(수식 상자·글·번호)는 지우고 남은 잉크만 (번호 상자가 동그라미 가장자리를 덜 덮으면
+                        # 그 가장자리부터 앞 값까지 한 상자로 잡혀 이미 읽은 값을 또 읽음: '② 57 57')
+                        ib = _ink_box(self._uncovered(maths, items), [m[2] + 0.2 * mw, m[1] - 0.3 * lh, nxt - 0.3 * mw, m[3] + 0.3 * lh], pad=1)
                         if ib and ib[2] - ib[0] > 0.2 * mw and not any(
                                 _inter(ib, it["box"]) > 0.2 * _area(ib) for it in items) and not any(
                                 _inter(ib, b) > 0.2 * _area(ib) for b in maths):
-                            ib = self._grow_rows(ib, m[1] - 0.8 * lh, m[3] + 0.8 * lh, lh)
+                            ib = self._grow_rows(ib, max(m[1] - 0.8 * lh, r["lo"]), min(m[3] + 0.8 * lh, r["hi"]), lh)
                             h = ib[3] - ib[1]
                             out.append([max(0, ib[0] - 2), max(0, ib[1] - 0.1 * h), min(img.width, ib[2] + 2), min(img.height, ib[3] + 0.1 * h)])
                     continue
@@ -705,7 +750,7 @@ class PassageReader:
                         items.append({"box": [a0, m[1], a1, m[3]], "kind": "text", "val": CHOICE_MARKS[k]})
                         t[0] = max(t[0], a1 + 1)
                 # 글자 상자가 분수의 한 줄만 덮는 일이 있어 위아래 잉크까지 (번호 줄 높이 ± 0.8줄 안)
-                t = self._grow_rows(t, m[1] - 0.8 * lh, m[3] + 0.8 * lh, lh)
+                t = self._grow_rows(t, max(m[1] - 0.8 * lh, r["lo"]), min(m[3] + 0.8 * lh, r["hi"]), lh)
                 h = t[3] - t[1]
                 out.append([max(0, t[0] - 2), max(0, t[1] - 0.1 * h), min(img.width, t[2] + 2), min(img.height, t[3] + 0.1 * h)])
         return out
@@ -920,6 +965,33 @@ class PassageReader:
             lines.append(val + " & " + cond.strip())
         return left[:m.start()] + "\\begin{cases} " + " \\\\ ".join(lines) + " \\end{cases}" + left[m.end():]
 
+    def _ocr_choice_marks(self, img, ws, found, lh):
+        """첫 글자 인식이 낱말 하나로 읽은 선지 번호(①~⑤) 중 동그라미 찾기가 놓친 것.
+        모양 찾기는 글꼴(견본)에 따라 놓치는 일이 많은데, 번호를 모르면 수식 상자가 선지 여러 개(다음 줄까지)를
+        한 상자로 묶고 두 번째 글자 인식에서도 번호가 빠져 선지가 뒤섞임. 잉크에 맞춘 자리로 넣는다."""
+        gray = np.asarray(img.convert("L"))
+        cand = []
+        for w in ws:
+            v = w["val"].strip()
+            b = w["box"]
+            if not v or v[0] not in CHOICE_MARKS or b[3] - b[1] > 1.5 * lh:
+                continue
+            t = _mark_box(gray, b, lh, first_only=len(v) > 1)
+            if t is None:
+                continue
+            cand.append({"box": t, "kind": "text", "val": v[0]})
+        # 같은 줄에 다른 번호가 있는 선지 줄만 (줄마다 번호 하나인 '1) ⑤' 정답표·긴 선지는 글자 인식이 그대로 읽음)
+        allm = cand + [it for it in found if it["val"] in CHOICE_MARKS]
+        def row_mates(o):
+            cy = (o["box"][1] + o["box"][3]) / 2
+            return sum(1 for m in allm if m["box"][1] <= cy <= m["box"][3] and _inter(m["box"], o["box"]) < 0.3 * _area(o["box"]))
+        out = []
+        for o in cand:
+            if row_mates(o) >= 1 and not any(_inter(o["box"], it["box"]) > 0.3 * _area(o["box"]) for it in found + out):
+                out.append(o)
+        _dbg("ocr_marks", [(o["val"], [int(x) for x in o["box"]]) for o in out])
+        return out
+
     def _marks(self, img, lh, ws=()):
         import marks
         g = np.asarray(img.convert("L"))
@@ -930,6 +1002,10 @@ class PassageReader:
                       for b, ch in marks.find_boxes(g, lh, rec)]
         except Exception:  # noqa: BLE001  찾지 못해도 나머지는 진행
             return []
+        try:
+            items += self._ocr_choice_marks(img, ws, items, lh)
+        except Exception:  # noqa: BLE001
+            pass
         # <보기> 문제: 보기 ①~⑤ 의 값(ㄱ, ㄴ, ㄷ)을 모양으로 읽음
         ch = [(it["box"], it["val"]) for it in items if it["val"] in CHOICE_MARKS]
         if re.search(r"보\s*기", "".join(w["val"] for w in ws)):
