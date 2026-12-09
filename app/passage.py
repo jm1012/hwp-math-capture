@@ -106,7 +106,8 @@ def _snap_span(sp, runs, cw):
     for a, c in runs:
         if c <= s0 or a >= s1 or c - a > 1.5 * cw:  # 안 겹침, 또는 여러 글자가 붙은 큰 묶음(경계를 모름)
             continue
-        inside = a >= s0 and c <= s1
+        # 낱말 상자가 글자보다 좁아 한 글자 잉크 묶음 안에 통째로 든 경우('은' 상자가 ㅡ 획 폭의 절반): 그 묶음이 글자
+        inside = (a >= s0 and c <= s1) or (a <= s0 and c >= s1)
         # 글자 수로 짐작한 경계에 걸친 좁은 묶음(괄호, 1, |)은 수식 쪽. 낱말 상자 끝에 걸친 것은 그 낱말 글자('이' 의 ㅣ)
         narrow_ok = c - a >= 0.4 * cw or (a < s0 and word0) or (c > s1 and word1)
         if inside or (narrow_ok and min(c, s1) - max(a, s0) >= 0.5 * (c - a)):
