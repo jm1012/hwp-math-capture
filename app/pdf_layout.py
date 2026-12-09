@@ -170,17 +170,60 @@ def find_columns(ink: np.ndarray):
     if not len(rows):
         return [], 0, 0
     top, bot = int(rows[0]), int(rows[-1]) + 1
-    colink = ink[top:bot].mean(axis=0)
-    mid = colink[int(W * 0.4):int(W * 0.6)]
-    empty = mid < 0.002
-    if empty.any():
-        L, s, e = _longest_run(empty)
-        if L > 0.01 * W:
-            gx = int(W * 0.4) + (s + e) // 2
-            # 한쪽이 거의 비어 있으면 1단
-            if colink[:gx].sum() > 0.1 * colink.sum() and colink[gx:].sum() > 0.1 * colink.sum():
-                return [(0, gx), (gx, W)], top, bot
-    return [(0, W)], top, bot
+    g = _gutter(ink, top, bot)
+    if g is None:
+        return [(0, W)], top, bot
+    gx, gtop, gbot = g
+    return [(0, gx), (gx, W)], gtop, gbot
+
+
+def _gutter(ink: np.ndarray, top: int, bot: int):
+    """세로줄 없는 2단의 단 사이 → (x, 본문 위, 본문 아래) 또는 None.
+    단 사이는 위에서 아래까지 완전히 비어 있지 않을 수 있다: 쪽 가운데의 머리말·쪽 번호·가로줄이 가로지름.
+    그래서 x 마다 '가장 길게 빈 세로 구간'을 재고, 거의 가장 길게 빈 x 중 가운데에 가까운 것을 고른다.
+    단 사이를 가로지르는 것이 쪽 위·아래 가장자리의 것(머리말·꼬리말)이면 본문 범위에서 뺀다
+    (중앙선이 있는 쪽과 같게: 중앙선도 머리말 아래에서 시작함)."""
+    H, W = ink.shape
+    body = bot - top
+    if body <= 0:
+        return None
+    x0, x1 = int(W * 0.35), int(W * 0.65)
+    # 가로로 조금 번지게 함: 글자 사이 좁은 틈을 지나는 x 가 '빈 x' 로 보이지 않게
+    r = max(2, int(0.004 * W))
+    band = ink[top:bot, x0 - r:x1 + r]
+    sm = band[:, 2 * r:].copy()
+    for k in range(2 * r):
+        sm |= band[:, k:k + sm.shape[1]]
+    runs = np.array([_longest_run(~sm[:, i])[0] for i in range(sm.shape[1])])
+    best = runs.max()
+    if best < 0.5 * body or best < 0.2 * H:  # 한두 줄뿐인 쪽(표지 안내 한 줄)의 낱말 사이 틈은 단 사이가 아님
+        return None
+    # 거의 가장 길게 빈 x 들 중 본문 잉크 가로 범위의 가운데에 가장 가까운 x (2단은 좌우 대칭).
+    # 가장 긴 것만 고르면 단 안의 빈 곳(풀이 자리)이 쪽 번호 상자에 조금 잘린 단 사이보다 길 수 있음
+    xs = np.nonzero(ink[top:bot].any(axis=0))[0]
+    cx = (xs[0] + xs[-1]) / 2 - x0
+    cand = np.nonzero(runs >= 0.95 * best)[0]
+    gx = int(x0 + cand[np.argmin(np.abs(cand - cx))])
+    colink = ink[top:bot].sum(axis=0).astype(float)
+    # 한쪽이 거의 비어 있으면 1단
+    if colink[:gx].sum() <= 0.1 * colink.sum() or colink[gx:].sum() <= 0.1 * colink.sum():
+        return None
+    # 단 사이를 가로지르는 잉크 덩어리 중 쪽 위·아래 가장자리(쪽 높이의 12%) 안의 것은 머리말·꼬리말
+    cross = sm[:, gx - x0]
+    dd = np.diff(np.concatenate([[0], cross.astype(np.int8), [0]]))
+    segs = list(zip(np.where(dd == 1)[0], np.where(dd == -1)[0]))
+    gtop, gbot = top, bot
+    for a, b in segs:
+        if top + b <= 0.12 * H:
+            gtop = top + int(b)
+    for a, b in reversed(segs):
+        if top + a >= 0.88 * H:
+            gbot = top + int(a)
+    # 본문 범위를 잉크에 맞춤 (빈 줄로 시작·끝나지 않게)
+    rows = np.nonzero(ink[gtop:gbot].any(axis=1))[0]
+    if not len(rows):
+        return gx, top, bot
+    return gx, gtop + int(rows[0]), gtop + int(rows[-1]) + 1
 
 
 def _blocks(ink: np.ndarray, x0: int, x1: int, y0: int, y1: int, gap: int):

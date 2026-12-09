@@ -68,6 +68,14 @@ def erase(img: Image.Image, return_mask: bool = False):
         _, lab, _, _ = cv2.connectedComponentsWithStats(colored.astype(np.uint8), connectivity=8)
         ids = np.unique(lab[thick])
         colored &= ~np.isin(lab, ids[ids > 0])
+    # 인쇄된 색 줄(단 사이 세로줄, 머리말·꼬리말 가로줄)은 지킴: 쪽 길이의 1/4 넘게 곧게 이어진 가로·세로 줄은
+    # 펜 획이 아니다. 지우면 단 나누기가 중앙선을 못 찾아 왼쪽·오른쪽 문제를 한 문제로 읽음
+    h, w = strong.shape
+    s8 = colored.astype(np.uint8)
+    rule = cv2.morphologyEx(s8, cv2.MORPH_OPEN, np.ones((1, max(40, w // 4)), np.uint8)) | \
+        cv2.morphologyEx(s8, cv2.MORPH_OPEN, np.ones((max(40, h // 4), 1), np.uint8))
+    if rule.any():
+        colored &= ~cv2.dilate(rule, np.ones((3, 3), np.uint8)).astype(bool)
     out = a.copy()
     ys, xs = np.nonzero(colored)
     # 가장 밝은 채널 값을 바탕색에 곱해 되돌림 (인쇄가 겹친 곳은 어둡게 남음)

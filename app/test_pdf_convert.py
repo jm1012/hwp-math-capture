@@ -43,6 +43,23 @@ def test_columns_by_gap():
     assert len(cols) == 2 and cols[0][1] <= 560 and cols[1][0] >= 440
 
 
+def test_columns_by_gap_header_and_blank_space():
+    """중앙선 없는 2단: 가운데 머리말·쪽 번호가 단 사이를 가로지르고, 왼쪽 단 아래가 길게 비어 있어도 2단.
+    머리말·꼬리말은 본문 범위에서 빠짐 (중앙선이 있는 쪽과 같게)"""
+    img = Image.new("L", (1000, 1400), 255)
+    d = ImageDraw.Draw(img)
+    d.rectangle((60, 40, 940, 60), fill=0)        # 쪽 전체 폭 머리말 (가운데 글자 포함)
+    d.line((60, 80, 940, 80), fill=0, width=2)    # 머리말 아래 가로줄
+    for y in range(150, 500, 50):                 # 왼쪽 단: 위쪽만 (아래는 풀이 자리로 비어 있음)
+        d.rectangle((80, y, 300, y + 20), fill=0)
+    for y in range(150, 1250, 50):                # 오른쪽 단
+        d.rectangle((560, y, 920, y + 20), fill=0)
+    d.rectangle((480, 1320, 520, 1340), fill=0)   # 가운데 쪽 번호
+    cols, top, bot = L.find_columns(np.asarray(img) < 160)
+    assert len(cols) == 2 and 300 < cols[0][1] < 560, cols
+    assert 140 <= top <= 155 and 1165 <= bot <= 1275, (top, bot)
+
+
 def test_group_words():
     # "1" 과 "." 사이가 조금 떨어져도 한 단어, 글자 순서가 뒤섞여 들어와도 위치대로
     chars = [([30, 26, 34, 30], "."), ([10, 10, 22, 30], "1"), ([60, 10, 80, 30], "함"), ([82, 10, 102, 30], "수")]

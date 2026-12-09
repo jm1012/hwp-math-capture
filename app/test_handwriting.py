@@ -96,3 +96,17 @@ def test_array_regex_no_backtracking_hang():
     assert time.time() - t < 1
     m = passage._ARRAY2.search("\\begin{matrix}\\alpha+1 \\\\ x^{2}\\end{matrix}")
     assert m.group(1) == "\\alpha+1" and m.group(2) == "x^{2}"
+
+
+def test_printed_color_rules_kept():
+    """인쇄된 색 줄(단 사이 세로줄, 머리말 가로줄)은 펜이 아님: 지우면 단 나누기가 중앙선을 못 찾음"""
+    im = page()
+    d = ImageDraw.Draw(im)
+    d.line([(350, 10), (350, 490)], fill=(60, 90, 200), width=2)    # 단 사이 세로줄 (쪽 높이 거의 전체)
+    d.line([(10, 8), (690, 8)], fill=(60, 90, 200), width=2)        # 머리말 가로줄
+    d.line([(40, 262), (260, 285)], fill=(40, 60, 200), width=3)    # 펜 (비스듬한 짧은 획)
+    out = np.asarray(HW.erase(im)).astype(int)
+    src = np.asarray(im).astype(int)
+    assert np.abs(out[20:480, 349:352] - src[20:480, 349:352]).max() < 10
+    assert np.abs(out[7:10, 20:680] - src[7:10, 20:680]).max() < 10
+    assert np.abs(out[268:280, 100:200] - np.asarray(page()).astype(int)[268:280, 100:200]).max(2).mean() < 20
