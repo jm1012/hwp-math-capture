@@ -198,8 +198,9 @@ $('btn-convert').onclick = async () => {
   busy = true;
   stopAll = false;
   $('btn-cancel').hidden = false;
+  // 학생 필기 지우기는 아직 개발 단계가 아니라 화면에서 뺌 (2026-12-09): 늘 꺼짐
   const opts = { pages: $('opt-pages').value.trim(), figures: $('opt-figures').checked, letters_unify: $('opt-letters').checked,
-    handwriting: $('opt-hw').checked };
+    handwriting: false };
   if (!fmtIsDefault(fmt)) opts.fmt = fmt;
   const tAll = performance.now();
   for (const [n, j] of todo.entries()) {
@@ -859,7 +860,3 @@ boot().catch((e) => {
   say($('setup-msg'), `준비하지 못했습니다: ${e.message}. Ctrl+F5 로 새로 고쳐 보세요.`, 'err');
   console.error(e);
 });
-
-// 학생 필기 지우기: 기본 꺼짐, 마지막 선택은 이 브라우저에 기억
-$('opt-hw').checked = localStorageGet('hw') === '1';
-$('opt-hw').onchange = () => localStorageSet('hw', $('opt-hw').checked ? '1' : '0');
