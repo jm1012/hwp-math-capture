@@ -504,6 +504,41 @@ def _circled_to_oplus(v):
     return "".join(out) + v[k:]
 
 
+_NUM_UNIT = re.compile(r"(?:^|(?<=[①-⑤]))\s*[-−]?\d+(?:\.\d+)?\s?([가-힣]{1,3})(?=\s|$|[①-⑤])")
+
+
+def unify_choice_text(lines):
+    """한 문제의 선지 값 꼴 맞추기: 어떤 선지는 '6개' 처럼 글자로, 어떤 선지는 '$9$개' 처럼 수만 수식으로 읽혀
+    섞이면 글자로 통일 (단위가 붙은 수는 글자로 읽은 쪽이 원본과 같은 꼴). 글자로 읽힌 선지가 쓴 단위 뒤의
+    수식이 평범한 수일 때만 바꾼다. lines: [segs, …]"""
+    units = set()
+    for segs in lines:
+        for k, v in segs:
+            if k == "text":
+                units |= {m.group(1) for m in _NUM_UNIT.finditer(v)}
+    if not units:
+        return lines
+    out = []
+    for segs in lines:
+        segs = list(segs)
+        new = []
+        i = 0
+        while i < len(segs):
+            k, v = segs[i]
+            num = re.sub(r"\\[ ,;:!]|\s", "", v) if k == "math" else ""
+            prev = new[-1][1] if new and new[-1][0] == "text" else ""
+            nxt = segs[i + 1] if i + 1 < len(segs) else None
+            if k == "math" and re.fullmatch(r"-?\d+(?:\.\d+)?", num) and re.search(r"[①-⑤]\s*$", prev) \
+                    and nxt and nxt[0] == "text" and any(re.match(re.escape(u) + r"(?=\s|$|[①-⑤])", nxt[1]) for u in units):
+                new[-1] = ("text", prev + num + nxt[1])
+                i += 2
+                continue
+            new.append((k, v))
+            i += 1
+        out.append(new)
+    return out
+
+
 def fix_choice_numbers(lines):
     """한 문제의 선지 줄들(1~3줄) 번호를 바로잡는다. 선지는 ① 부터 차례로 나오므로
     - 숫자(2, 4)나 ']' 로 읽힌 번호, 수식 속 ⊕ 로 읽힌 ② 를 번호로 되돌리고

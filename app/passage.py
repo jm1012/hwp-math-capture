@@ -54,6 +54,20 @@ CHOICE_MARKS = "①②③④⑤"
 JAMO_HEAD = re.compile(r"^[7ㄱ¬LㄴlICcEㄷㄹ=]\s*[.,·]")
 
 
+_JAMO_VAL = re.compile(r"[ㄱ-ㅎ](, [ㄱ-ㅎ])*")
+
+
+def _no_syllables(found, ws):
+    """모양으로 읽은 <보기> 선지 값(ㄱ, ㄴ) 중 글자 인식이 완성된 한글 글자('1개' 의 '개')를 읽은 자리는 버림:
+    ㄱ, ㄴ 선지에는 완성 글자가 없다 (<보기> 가 ㄱㄴㄷ 이 아닌 점(•) 목록인 '옳은 것의 개수' 문제)"""
+    out = []
+    for b, v in found:
+        if any(re.search(r"[가-힣]", w["val"]) and _inter(w["box"], b) > 0.3 * min(_area(b), _area(w["box"])) for w in ws):
+            continue
+        out.append((b, v))
+    return out
+
+
 def _leftmost(w, ws):
     """같은 줄에서 가장 왼쪽 단어인지"""
     y0, y1 = w["box"][1], w["box"][3]
@@ -631,6 +645,55 @@ class PassageReader:
             y += 1
         return [t[0], min(t[1], y0), t[2], max(t[3], y1)]
 
+    def _unit_choices(self, boxes, items, ws, lh):
+        """선지 값이 '수+한글 단위'('6개', '10 cm' 은 아님)이면 첫 글자 인식이 읽은 낱말 그대로 글자로 둔다.
+        수식 검출이 그중 일부의 수만 수식으로 잡으면 '① 6개 … ④ $9$개 ⑤ $10$5개' 처럼 선지마다 꼴이 다르고
+        단위 글자도 잘못 읽혔다. 선지 둘 이상이 이 꼴일 때만 (한 문제의 선지는 같은 꼴)."""
+        spots = getattr(self, "_choice_spots", [])
+        if len(spots) < 2:
+            return
+        found = []
+        for k, m in spots:
+            cy = (m[1] + m[3]) / 2
+            w = min((w for w in ws if w["box"][1] < cy < w["box"][3] and 0 <= w["box"][0] - m[0] and w["box"][0] - m[2] < 1.2 * lh),
+                    key=lambda w: w["box"][0], default=None)
+            if w is not None and re.fullmatch(r"[-−]?\d+(?:\.\d+)?[가-힣]{1,3}", w["val"].strip()):
+                found.append(w)
+        if len(found) < 2:
+            return
+        for w in found:
+            b = w["box"]
+            inside = lambda t: b[0] <= (t[0] + t[2]) / 2 <= b[2] and b[1] <= (t[1] + t[3]) / 2 <= b[3]  # noqa: E731
+            boxes[:] = [t for t in boxes if not inside(t)]
+            items[:] = [it for it in items if not (inside(it["box"]) and str(it["val"]).strip() not in CHOICE_MARKS)]
+            items.append({"box": list(b), "kind": "text", "val": w["val"].strip().replace("−", "-")})
+            _dbg("unit_choice", w["val"])
+
+    def _jamo_rest(self, boxes, items, mark_items, ws, lh):
+        """<보기> 선지 값(ㄱ, ㄴ, ㄷ) 중 처음에 못 읽은 것: 처음에는 동그라미로 찾은 번호 뒤만 모양으로 읽는데,
+        글자 인식·간격 짐작으로 나중에 찾은 번호 뒤의 'ㄱ, ㄴ' 은 수식(¬, τ)·글자(L, 2)로 읽혀 선지마다 꼴이 섞였다.
+        선지 번호 자리를 모두 알게 된 지금 같은 방법으로 읽고, 그 자리의 수식 상자·글 조각을 바꾼다."""
+        import marks
+        spots = getattr(self, "_choice_spots", [])
+        if len(spots) < 2:
+            return
+        done = [it["box"] for it in mark_items if it["kind"] == "text" and _JAMO_VAL.fullmatch(str(it["val"]))]
+        fit = []
+        for k, m in spots:  # 짐작한 번호 자리는 조금 어긋날 수 있음: 동그라미 잉크에 맞춤 (동그라미 끝을 값으로 읽지 않게)
+            t = _mark_box(self._gray, m, lh, first_only=True)
+            fit.append((k, [min(m[0], t[0]), m[1], max(m[2], t[2]), m[3]] if t and t[0] < m[2] and t[2] > m[0] else m))
+        spots = fit
+        # 같은 줄 다음 번호까지를 값 자리로 보도록 모든 번호 자리를 넘기고, 이미 읽은 선지는 결과에서 뺌
+        got = _no_syllables(marks.read_jamo_choices(self._gray, [(m, CHOICE_MARKS[k]) for k, m in spots], lh), ws)
+        for b, v in got:
+            if any(_inter(b, d) > 0.3 * _area(b) for d in done):
+                continue
+            inside = lambda t: b[0] <= (t[0] + t[2]) / 2 <= b[2] and b[1] <= (t[1] + t[3]) / 2 <= b[3]  # noqa: E731
+            boxes[:] = [t for t in boxes if not inside(t)]
+            items[:] = [it for it in items if not (inside(it["box"]) and str(it["val"]).strip() not in CHOICE_MARKS)]
+            items.append({"box": b, "kind": "text", "val": v})
+            _dbg("jamo_rest", b, v)
+
     def _choice_math(self, img, items, choice_items, lh, maths=()):
         """선지 줄에서 번호(①~⑤) 바로 뒤 선지 값 자리의 글 조각 중 한글이 없는 것을 빼고 그 자리를 수식 상자로 돌려준다.
         선지 값은 거의 늘 수식(숫자·분수·근호)이고, 글자 OCR 은 분수를 '2|3' 처럼 한 줄로 읽어 틀리므로.
@@ -646,6 +709,7 @@ class PassageReader:
             [(CHOICE_MARKS.index(str(it["val"]).strip()), it["box"]) for it in items
              if it["kind"] == "text" and str(it["val"]).strip() in CHOICE_MARKS]
         _dbg("choice_math", known)
+        self._choice_spots = []  # 선지 번호 자리 [(번호 0~4, 상자)] (찾은 것 + 짐작한 것)
         if len(known) < 2:
             return []
         rows = []
@@ -700,6 +764,7 @@ class PassageReader:
             spots = {base + i: v for i, v in enumerate(filled[:max(0, 5 - base)])}
             base += len(spots)
             order = sorted(spots.items(), key=lambda kv: kv[1][0][0])
+            self._choice_spots += [(k, list(m)) for k, (m, _f) in order]
             for i, (k, (m, found)) in enumerate(order):
                 nxt = order[i + 1][1][0][0] if i + 1 < len(order) else img.width
                 take = []
@@ -1017,13 +1082,19 @@ class PassageReader:
             pass
         # <보기> 문제: 보기 ①~⑤ 의 값(ㄱ, ㄴ, ㄷ)을 모양으로 읽음
         ch = [(it["box"], it["val"]) for it in items if it["val"] in CHOICE_MARKS]
+        self._jamo_choices = False
         if re.search(r"보\s*기", "".join(w["val"] for w in ws)):
             try:
                 if ch:
-                    items += [{"box": b, "kind": "text", "val": v} for b, v in marks.read_jamo_choices(g, ch, lh)]
+                    got = _no_syllables(marks.read_jamo_choices(g, ch, lh), ws)
+                    items += [{"box": b, "kind": "text", "val": v} for b, v in got]
+                    self._jamo_choices = bool(got)
                 top = min(o["box"][1] for o in ws)
                 for w in ws:  # 보기 안의 줄머리 ㄱ. ㄴ. ㄷ. (첫 줄의 문제 번호 '7.' 은 제외)
                     if not JAMO_HEAD.match(w["val"]) or not _leftmost(w, ws) or w["box"][1] < top + 0.5 * lh:
+                        continue
+                    # 선지 줄의 값('④ ㄴ, ㄷ' 의 'ㄴ,')은 보기 줄머리가 아님 (번호 동그라미를 지운 뒤라 줄 맨 왼쪽처럼 보임)
+                    if any(min(w["box"][3], b[3]) - max(w["box"][1], b[1]) > 0.5 * (w["box"][3] - w["box"][1]) for b, _ in ch):
                         continue
                     r = marks.read_jamo_label(g, w["box"], lh)
                     if r:
@@ -1220,6 +1291,17 @@ class PassageReader:
             pass
         # 선지 줄(①~⑤ 가 둘 이상인 줄)의 선지 값은 수식 우선: 한글이 없는 글 조각('2|3π', '−π', '1|4')은 수식으로 다시 읽음
         boxes += self._choice_math(img, items, choice_items, lh, boxes + comp_boxes)
+        # '6개' 처럼 수에 한글 단위가 붙은 선지 값은 첫 글자 인식대로 글자로 (일부만 수가 수식으로 읽혀 꼴이 섞이지 않게)
+        try:
+            self._unit_choices(boxes, items, ws, lh)
+        except Exception:  # noqa: BLE001
+            pass
+        # <보기> 선지(ㄱ, ㄴ)를 일부만 모양으로 읽었으면 나머지 선지도 같은 방법으로 (나중에 찾은 번호 뒤의 값)
+        if getattr(self, "_jamo_choices", False):
+            try:
+                self._jamo_rest(boxes, items, mark_items, ws, lh)
+            except Exception:  # noqa: BLE001  못 읽어도 나머지는 그대로
+                pass
         # 잘라 낸 글자가 혼자 떨어져 있으면(줄 끝의 '이' 등) 글자 검출이 놓치는 일이 있다: 그 자리를 덮는 글자가 없으면 넣어 줌
         for g, ch in self._trimmed:
             gw = g[2] - g[0]
@@ -1585,7 +1667,7 @@ def fix_condition_labels(paras):
 
 def fix_choice_runs(paras):
     """①~⑤ 가 든 문단이 이어진 곳(선지 줄들)마다 번호를 ① 부터 차례로 바로잡는다 (latex_fix.fix_choice_numbers)"""
-    from latex_fix import fix_choice_numbers
+    from latex_fix import fix_choice_numbers, unify_choice_text
 
     def is_choice(p):
         return all(k in ("text", "math") for k, _ in p) and any(
@@ -1599,7 +1681,7 @@ def fix_choice_runs(paras):
         j = i
         while j < len(paras) and is_choice(paras[j]):
             j += 1
-        out += fix_choice_numbers(paras[i:j])
+        out += unify_choice_text(fix_choice_numbers(paras[i:j]))
         i = j
     return out
 
