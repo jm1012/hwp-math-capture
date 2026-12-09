@@ -66,11 +66,7 @@ class PdfDialog:
                                   anchor="w", justify="left", wraplength=380)
         self.fmt_label.grid(row=3, column=1, sticky="we", padx=6, pady=(6, 0))
         tk.Button(w, text="바꾸기…", font=f, command=self._pick_format).grid(row=3, column=2, pady=(6, 0))
-        # 학생 필기 지우기 (기본 꺼짐, 트레이 메뉴와 같은 설정)
-        self.hw = tk.BooleanVar(value=bool(cfg.get("handwriting", False)))
-        tk.Checkbutton(w, text="학생 필기 지우기 (필기 있는 스캔본일 때만 켜세요)", variable=self.hw, font=f, bg="white",
-                       activebackground="white", command=self._set_hw).grid(row=4, column=0, columnspan=3, sticky="w",
-                                                                            pady=(6, 0))
+        # 학생 필기 지우기는 아직 개발 단계가 아니라 화면에서 뺌 (2026-12-09): 예전에 켜 둔 설정이 있어도 늘 꺼짐
         self.bar = ttk.Progressbar(w, length=440, mode="determinate", maximum=1000)
         self.bar.grid(row=5, column=0, columnspan=3, pady=(12, 4), sticky="we")
         self.msg = tk.Label(w, text="본인이 쓸 권리가 있는 자료만 변환하세요. 문제마다 몇 초씩 걸립니다.",
@@ -133,14 +129,6 @@ class PdfDialog:
         from format_dialog import FormatDialog
         FormatDialog(self.win, self.fmt, self._set_format)
 
-    def _set_hw(self):
-        self.cfg["handwriting"] = bool(self.hw.get())
-        if self.save_cfg:
-            try:
-                self.save_cfg()
-            except Exception:  # noqa: BLE001
-                pass
-
     def _set_format(self, fmt):
         import hwp_format
         self.fmt = fmt
@@ -177,7 +165,7 @@ class PdfDialog:
         self.bar["value"] = 0
         self._say("인식 모델 준비 중…")
         self.t0 = time.time()
-        self._hw_on = bool(self.hw.get())
+        self._hw_on = False
         self.worker = threading.Thread(target=self._run, args=(pdf, out, self.pages.get()), daemon=True)
         self.worker.start()
 
